@@ -5,7 +5,7 @@ import {
 } from 'three';
 import { BoxCollider } from './physics.js';
 import {
-  Effects, PaintBalls, HOLD_TOOL, makeRocket, makeDrone, makeRemote, makePaintGun, makeWrench, makePipe,
+  Effects, PaintBalls, HOLD_TOOL, makeRocket, makeRideRocket, makePaintGun, makeWrench, makePipe,
 } from './gadgets.js';
 
 const STEP = 1 / 72;
@@ -100,6 +100,7 @@ export class ToyBox {
     this.effects = new Effects(scene);
     this.paint = new PaintBalls(scene, this);
     this.hooks = { strike: null, blast: null, paint: null };
+    this.thrust = new Vector3();
     this.accumulator = 0;
     this.time = 0;
 
@@ -208,10 +209,8 @@ export class ToyBox {
       }
     }
 
-    this.add({ ...makeRocket(this), position: at(-0.12, 0.03, 0.3), quaternion: Z_TURN });
-    const drone = makeDrone(this);
-    this.drone = this.add({ ...drone, position: at(0.5, 0.046, -0.12) });
-    this.remote = this.add({ ...makeRemote(this, drone), position: at(0.86, 0.013, -0.15) });
+    this.add({ ...makeRocket(this), position: at(-0.12, 0.033, 0.3), quaternion: Z_TURN });
+    this.add({ ...makeRideRocket(this), position: at(0.62, 0.045, -0.15), quaternion: Z_TURN });
     const lying = new Quaternion().setFromAxisAngle(Y_AXIS, 0.4).multiply(Z_TURN);
     this.add({ ...makePaintGun(this), position: at(0.28, 0.022, 0.2), quaternion: lying });
 
@@ -394,6 +393,7 @@ export class ToyBox {
   update(dt, hands, free, body) {
     this.time += dt;
     this.haptics.length = 0;
+    this.thrust.set(0, 0, 0);
     this.hands = hands;
     for (let side = 0; side < 2; side++) {
       const hand = hands[side];

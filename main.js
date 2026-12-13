@@ -105,7 +105,6 @@ let menuHeld = false;
 let started = false;
 let previousTime = 0;
 let underwater = false;
-let frameCount = 0;
 
 function placeAtSpawn(handsLocal, spot = level.spawn, facing = level.spawnYaw) {
   const yaw = facing - avatar.facing(headTurn);
@@ -132,7 +131,7 @@ function spawnInMatch(handsLocal, spot) {
 }
 
 function snapTurn(state, handsLocal) {
-  if (!state || toys.heldItem(1)?.name === 'remote') return;
+  if (!state) return;
   if (Math.abs(state.stickX) < 0.3) snapArmed = true;
   if (snapArmed && Math.abs(state.stickX) > 0.7) {
     snapArmed = false;
@@ -172,8 +171,6 @@ function handInputs(states) {
       squeeze: state.squeeze,
       trigger: state.trigger,
       thumb: state.thumb,
-      stickX: state.stickX,
-      stickY: state.stickY,
       pouch: pouchWorld,
     };
   });
@@ -237,21 +234,6 @@ function handleToys(dt, hands) {
   return poses;
 }
 
-function renderDroneView() {
-  const { remote, drone } = toys;
-  frameCount += 1;
-  if (remote.heldBy < 0 || frameCount % 2) return;
-  const { camera: droneCamera, view } = drone.behavior;
-  const xrEnabled = renderer.xr.enabled;
-  renderer.xr.enabled = false;
-  remote.behavior.screen.visible = false;
-  renderer.setRenderTarget(view);
-  renderer.render(scene, droneCamera);
-  renderer.setRenderTarget(null);
-  remote.behavior.screen.visible = true;
-  renderer.xr.enabled = xrEnabled;
-}
-
 function setUnderwater(below) {
   if (below === underwater) return;
   underwater = below;
@@ -298,6 +280,7 @@ function stepVR(dt, frame, time) {
 
   const hands = alive ? handInputs(states) : noHands;
   const poses = handleToys(dt, hands);
+  locomotion.thrust.copy(toys.thrust);
   const free = [0, 1].map((side) => !armory.held[side] && !toys.heldItem(side) && !match.carried[side]);
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
@@ -358,7 +341,6 @@ renderer.setAnimationLoop((time, frame) => {
   previousTime = time;
   if (renderer.xr.isPresenting && frame) stepVR(dt, frame, time);
   else stepPreview(dt, time);
-  renderDroneView();
   renderer.render(scene, camera);
 });
 

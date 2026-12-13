@@ -3,9 +3,7 @@ import {
   ConeGeometry, MeshLambertMaterial, MeshBasicMaterial, InstancedMesh, Object3D, Color,
   Vector3, Quaternion, Euler, BufferAttribute, Box3, DoubleSide, TorusGeometry,
 } from 'three';
-import { Reflector } from 'three/addons/objects/Reflector.js';
 import { BoxCollider, CylinderCollider } from './physics.js';
-import { HIDDEN_IN_FIRST_PERSON } from './avatar.js';
 
 const palette = {
   grass: 0x6d8f3f,
@@ -291,19 +289,6 @@ export function buildLevel(scene, world) {
     hill.scale.y = 0.8 + random() * 0.6;
     level.add(hill);
   }
-
-  const mirrorZ = 0.6;
-  box(0, 1.25, mirrorZ - 0.1, 2.6, 2.5, 0.1, palette.wood);
-  box(-1.3, 1.3, mirrorZ, 0.2, 2.6, 0.24, palette.plank);
-  box(1.3, 1.3, mirrorZ, 0.2, 2.6, 0.24, palette.plank);
-  box(0, 2.5, mirrorZ, 2.4, 0.2, 0.24, palette.plank);
-  box(0, 0.1, mirrorZ, 2.4, 0.2, 0.24, palette.plank);
-  const mirror = new Reflector(new PlaneGeometry(2.4, 2.2), {
-    textureWidth: 768, textureHeight: 704, color: 0xc8cfc8,
-  });
-  mirror.position.set(0, 1.3, mirrorZ - 0.03);
-  mirror.camera.layers.enable(HIDDEN_IN_FIRST_PERSON);
-  level.add(mirror);
 
   box(RACK.x, 0.54, RACK.z - 0.19, 1.3, 1.08, 0.04, palette.wood);
   for (const side of [-1, 1]) box(RACK.x + side * 0.625, 0.54, RACK.z, 0.05, 1.08, 0.42, palette.plank);

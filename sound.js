@@ -418,6 +418,14 @@ export class Sound {
     this.ring(time, out, 240, 0.12, 0.05, 'sine', 0.5);
   }
 
+  spoof(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.burst(time, out, { frequency: 700, type: 'lowpass', level: 1.6, decay: 0.35, rate: 0.4 });
+    this.ring(time, out, 320, 0.2, 0.25, 'sine', 0.4);
+  }
+
   punch(position, strength) {
     if (!this.context) return;
     const time = this.context.currentTime;
@@ -437,45 +445,25 @@ export class Sound {
   }
 
   loop(kind, position) {
-    if (!this.context) return { move() {}, pitch() {}, stop() {} };
+    if (!this.context) return { move() {}, stop() {} };
     const context = this.context;
     const out = this.at(position);
     const gain = context.createGain();
     gain.gain.value = 0;
     gain.connect(out);
-    const sources = [];
-    let rated = null;
-    if (kind === 'hum') {
-      for (const [frequency, level] of [[180, 0.05], [361, 0.025]]) {
-        const tone = context.createOscillator();
-        tone.type = 'sawtooth';
-        tone.frequency.value = frequency;
-        const filter = context.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.value = 900;
-        const part = context.createGain();
-        part.gain.value = level;
-        tone.connect(filter).connect(part).connect(gain);
-        sources.push(tone);
-      }
-      rated = sources;
-    } else {
-      const noise = context.createBufferSource();
-      noise.buffer = this.noise;
-      noise.loop = true;
-      const filter = context.createBiquadFilter();
-      filter.type = kind === 'fuse' ? 'highpass' : 'bandpass';
-      filter.frequency.value = kind === 'fuse' ? 4500 : 900;
-      filter.Q.value = 0.6;
-      const level = context.createGain();
-      level.gain.value = kind === 'fuse' ? 0.25 : 1.4;
-      noise.connect(filter).connect(level).connect(gain);
-      sources.push(noise);
-    }
+    const noise = context.createBufferSource();
+    noise.buffer = this.noise;
+    noise.loop = true;
+    const filter = context.createBiquadFilter();
+    filter.type = kind === 'fuse' ? 'highpass' : 'bandpass';
+    filter.frequency.value = kind === 'fuse' ? 4500 : 900;
+    filter.Q.value = 0.6;
+    const level = context.createGain();
+    level.gain.value = kind === 'fuse' ? 0.25 : 1.4;
+    noise.connect(filter).connect(level).connect(gain);
     const now = context.currentTime;
     gain.gain.setTargetAtTime(1, now, 0.03);
-    for (const source of sources) source.start(now, kind === 'hum' ? 0 : Math.random());
-    const base = sources.map((source) => (source.frequency ? source.frequency.value : 1));
+    noise.start(now, Math.random());
     return {
       move(point) {
         const time = context.currentTime;
@@ -483,15 +471,12 @@ export class Sound {
         out.positionY.setValueAtTime(point.y, time);
         out.positionZ.setValueAtTime(point.z, time);
       },
-      pitch(rate) {
-        if (!rated) return;
-        rated.forEach((tone, index) => tone.frequency.setTargetAtTime(base[index] * rate, context.currentTime, 0.05));
-      },
       stop() {
         const time = context.currentTime;
         gain.gain.setTargetAtTime(0, time, 0.03);
-        for (const source of sources) source.stop(time + 0.2);
+        noise.stop(time + 0.2);
       },
     };
   }
+
 }

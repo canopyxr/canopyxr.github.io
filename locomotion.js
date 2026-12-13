@@ -3,6 +3,8 @@ import { makeHit } from './physics.js';
 
 const UP = new Vector3(0, 1, 0);
 
+const RIDE_TOP_SPEED = 12;
+
 export const settings = {
   gravity: 9.8,
   handRadius: 0.05,
@@ -29,6 +31,7 @@ export class Locomotion {
     this.rig = new Vector3();
     this.yaw = 0;
     this.velocity = new Vector3();
+    this.thrust = new Vector3();
     this.history = [];
     this.lastRig = new Vector3();
     this.lastHead = new Vector3();
@@ -160,6 +163,11 @@ export class Locomotion {
     this.bounced = null;
 
     this.velocity.y -= gravity * dt;
+    if (this.thrust.lengthSq() > 0) {
+      this.velocity.addScaledVector(this.thrust, dt);
+      this.velocity.y += gravity * 0.6 * dt;
+      if (this.velocity.length() > RIDE_TOP_SPEED) this.velocity.setLength(RIDE_TOP_SPEED);
+    }
     this.swim(dt, headLocal, handsLocal);
     this.toWorld(headLocal, this.head);
     this.movement.copy(this.velocity).multiplyScalar(dt);

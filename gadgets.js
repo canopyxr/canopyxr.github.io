@@ -1,9 +1,8 @@
 import * as CANNON from 'cannon-es';
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, CircleGeometry, PlaneGeometry,
-  MeshLambertMaterial, MeshBasicMaterial, PerspectiveCamera, WebGLRenderTarget, Vector3, Quaternion, Euler,
+  Group, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, CircleGeometry,
+  MeshLambertMaterial, MeshBasicMaterial, Vector3, Quaternion,
 } from 'three';
-import { HIDDEN_IN_FIRST_PERSON } from './avatar.js';
 
 const GRAVITY = 9.8;
 const UP = new Vector3(0, 1, 0);
@@ -12,12 +11,15 @@ const FUSE = 1.5;
 const BURN = 1.3;
 const FLIGHT = 2.6;
 const ROCKET_RESPAWN = 4;
+const RIDE_FUSE = 10;
+const RIDE_TIME = 3;
+const RIDE_PUSH = 22;
+const RIDE_SCALE = 1.35;
 const PAINT_COLORS = [0xe23a3a, 0xf2c230, 0x2f7de0, 0x3fbf55, 0xe85fb0, 0xf4f2ec];
 const PAINT_SPEED = 16;
 const PAINT_INTERVAL = 0.16;
 const SPLAT_LIFE = 45;
 export const HOLD_TOOL = { thumb: 0.8, index: 0.9, grip: 1 };
-const HOLD_REMOTE = { thumb: 0.55, index: 0.55, grip: 0.9 };
 
 function lambert(color) {
   return new MeshLambertMaterial({ color, flatShading: true });
@@ -195,10 +197,10 @@ export class Effects {
   }
 }
 
-function buildRocket() {
+function buildRocket(accent = 0xd23b2b, trim = 0xf1eee6) {
   const group = new Group();
-  const red = lambert(0xd23b2b);
-  const white = lambert(0xf1eee6);
+  const red = lambert(accent);
+  const white = lambert(trim);
   const dark = lambert(0x2c3034);
   rod(group, white, 0.022, 0.022, 0.2, 0, -0.02, 0);
   rod(group, red, 0.0225, 0.0225, 0.04, 0, 0.05, 0);
@@ -224,6 +226,107 @@ function buildRocket() {
   flame.visible = false;
   group.add(flame);
   return { group, fuse, ember, flame };
+}
+
+export function makeRideRocket(box) {
+  const model = buildRocket(0x7b3fc4, 0xe4dcf2);
+  model.group.scale.setScalar(RIDE_SCALE);
+  const tail = new Vector3(0, -0.15, 0);
+  const behavior = {
+    state: 'idle',
+    timer: 0,
+    hiss: null,
+    reset() {
+      this.state = 'idle';
+      this.timer = 0;
+      model.fuse.visible = true;
+      model.fuse.scale.y = 1;
+      model.ember.visible = false;
+      model.flame.visible = false;
+      this.quiet();
+    },
+    quiet() {
+      this.hiss?.stop();
+      this.hiss = null;
+    },
+    whileHeld(item, hand) {
+      if (this.state === 'idle' && hand.trigger > 0.6) {
+        this.state = 'lit';
+        this.timer = RIDE_FUSE;
+        model.ember.visible = true;
+        this.hiss = box.sound.loop('fuse', item.mesh.position);
+      }
+      return { turn: hand.turn, curl: { ...HOLD_TOOL, index: 0.6 + hand.trigger * 0.4 } };
+    },
+    ignite(item) {
+      this.state = 'burning';
+      this.timer = RIDE_TIME;
+      model.fuse.visible = false;
+      model.ember.visible = false;
+      model.flame.visible = true;
+      this.quiet();
+      this.hiss = box.sound.loop('thrust', item.mesh.position);
+      item.body.wakeUp();
+    },
+    spoof(item) {
+      const point = item.mesh.position.clone();
+      this.quiet();
+      for (let i = 0; i < 10; i++) {
+        const drift = new Vector3(Math.random() - 0.5, Math.random() * 0.5, Math.random() - 0.5).multiplyScalar(0.8);
+        box.effects.smoke(point.clone().addScaledVector(drift, 0.1), drift, 0.06 + Math.random() * 0.05, 1 + Math.random() * 0.6, i % 2 ? 0xb89be0 : 0xe4dcf2);
+      }
+      box.sound.spoof(point);
+      if (item.heldBy >= 0) box.release(item.heldBy, false);
+      box.hide(item);
+      this.state = 'gone';
+      this.timer = ROCKET_RESPAWN;
+    },
+    update(item, dt) {
+      if (this.state === 'idle') return;
+      if (this.state === 'gone') {
+        this.timer -= dt;
+        if (this.timer <= 0) box.home(item);
+        return;
+      }
+      this.hiss?.move(item.mesh.position);
+      this.timer -= dt;
+      if (this.state === 'lit') {
+        model.fuse.scale.y = Math.max(0.05, this.timer / RIDE_FUSE);
+        model.ember.position.y = -0.132 - 0.03 * model.fuse.scale.y;
+        if (Math.random() < 0.4) box.effects.spark(worldOf(item.mesh, model.ember.position), 1, 0.8);
+        if (this.timer <= 0) this.ignite(item);
+        return;
+      }
+      if (this.timer <= 0) {
+        this.spoof(item);
+        return;
+      }
+      const nose = UP.clone().applyQuaternion(item.mesh.quaternion);
+      model.flame.scale.set(1, 0.8 + Math.random() * 0.5, 1);
+      box.effects.smoke(worldOf(item.mesh, tail), nose.clone().multiplyScalar(-0.6), 0.03, 0.9, 0xd2c6e8);
+      if (item.heldBy >= 0) {
+        box.thrust.addScaledVector(nose, RIDE_PUSH);
+        box.haptic(item.heldBy, 0.35, 30);
+        return;
+      }
+      const velocity = item.body.velocity;
+      velocity.x += nose.x * 24 * dt;
+      velocity.y += nose.y * 24 * dt;
+      velocity.z += nose.z * 24 * dt;
+    },
+  };
+  return {
+    name: 'purple rocket',
+    mesh: model.group,
+    shape: new CANNON.Cylinder(0.033 * RIDE_SCALE, 0.033 * RIDE_SCALE, 0.3 * RIDE_SCALE, 8),
+    offset: new Vector3(0, -0.02 * RIDE_SCALE, 0),
+    mass: 0.4,
+    hold: 'fixed',
+    grip: fixedGrip(-0.03, 0, -0.03, new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2)),
+    grabRadius: 0.16,
+    behavior,
+    sound: 'light',
+  };
 }
 
 export function makeRocket(box) {
@@ -337,7 +440,7 @@ export function makeRocket(box) {
   return {
     name: 'rocket',
     mesh: model.group,
-    shape: new CANNON.Cylinder(0.03, 0.03, 0.3, 8),
+    shape: new CANNON.Cylinder(0.033, 0.033, 0.3, 8),
     offset: new Vector3(0, -0.02, 0),
     mass: 0.25,
     hold: 'fixed',
@@ -345,152 +448,6 @@ export function makeRocket(box) {
     grabRadius: 0.14,
     behavior,
     sound: 'light',
-  };
-}
-
-function buildDrone() {
-  const group = new Group();
-  const body = lambert(0x2c3034);
-  const accent = lambert(0xf2c230);
-  block(group, body, 0.08, 0.035, 0.11, 0, 0, 0);
-  block(group, accent, 0.05, 0.008, 0.06, 0, 0.021, 0.01);
-  const rotors = [];
-  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-    const arm = block(group, body, 0.012, 0.01, 0.1, x * 0.045, 0.004, z * 0.045);
-    arm.rotation.y = x * z > 0 ? -Math.PI / 4 : Math.PI / 4;
-    rod(group, body, 0.012, 0.012, 0.03, x * 0.08, 0.012, z * 0.08, 8);
-    const rotor = new Group();
-    rotor.position.set(x * 0.08, 0.03, z * 0.08);
-    block(rotor, lambert(0x8e979c), 0.1, 0.003, 0.012, 0, 0, 0);
-    group.add(rotor);
-    rotors.push(rotor);
-  }
-  for (const x of [-1, 1]) block(group, body, 0.008, 0.03, 0.09, x * 0.03, -0.03, 0);
-  const lens = rod(group, lambert(0x0d0f11), 0.012, 0.012, 0.012, 0, -0.004, -0.058, 10);
-  lens.rotation.x = Math.PI / 2;
-  const light = new Mesh(new SphereGeometry(0.005, 6, 4), new MeshBasicMaterial({ color: 0x3a3d40 }));
-  light.position.set(0, 0.01, 0.057);
-  group.add(light);
-  return { group, rotors, light };
-}
-
-export function makeDrone(box) {
-  const model = buildDrone();
-  const camera = new PerspectiveCamera(75, 4 / 3, 0.05, 90);
-  camera.position.set(0, -0.004, -0.07);
-  camera.rotation.x = -0.2;
-  camera.layers.enable(HIDDEN_IN_FIRST_PERSON);
-  model.group.add(camera);
-  const view = new WebGLRenderTarget(320, 240);
-  let yaw = 0;
-  const behavior = {
-    camera,
-    view,
-    hum: null,
-    spin: 0,
-    powered: false,
-    reset() {
-      yaw = 0;
-      this.setPower(false, null);
-    },
-    setPower(on, item) {
-      if (on === this.powered) return;
-      this.powered = on;
-      model.light.material.color.set(on ? 0x50e060 : 0x3a3d40);
-      if (on) {
-        this.hum = box.sound.loop('hum', item.mesh.position);
-        yaw = new Euler().setFromQuaternion(item.mesh.quaternion, 'YXZ').y;
-      } else {
-        this.hum?.stop();
-        this.hum = null;
-      }
-    },
-    update(item, dt) {
-      const remote = box.remote;
-      const hand = remote && remote.heldBy >= 0 ? box.hands[remote.heldBy] : null;
-      const on = Boolean(hand) && item.heldBy < 0 && !item.hidden;
-      this.setPower(on, item);
-      this.spin = on ? Math.min(1, this.spin + dt * 3) : Math.max(0, this.spin - dt * 1.5);
-      for (const [index, rotor] of model.rotors.entries()) rotor.rotation.y += (index % 2 ? 1 : -1) * this.spin * 60 * dt;
-      if (!on) return;
-      const { body } = item;
-      body.wakeUp();
-      yaw -= hand.stickX * 2.2 * dt;
-      const forward = FORWARD.clone().applyAxisAngle(UP, yaw);
-      const climb = hand.trigger * 2.6 - (hand.thumb ? 2.2 : 0);
-      const push = -hand.stickY * 4.5;
-      const want = forward.multiplyScalar(push);
-      want.y = climb;
-      const blend = Math.min(1, dt * 5);
-      body.velocity.x += (want.x - body.velocity.x) * blend;
-      body.velocity.z += (want.z - body.velocity.z) * blend;
-      body.velocity.y += (want.y - body.velocity.y) * blend + GRAVITY * dt;
-      const tilt = new Quaternion().setFromEuler(new Euler(-push * 0.05, yaw, 0, 'YXZ'));
-      body.quaternion.set(tilt.x, tilt.y, tilt.z, tilt.w);
-      body.angularVelocity.setZero();
-      this.hum.move(item.mesh.position);
-      this.hum.pitch(0.85 + Math.abs(climb) * 0.08 + Math.abs(push) * 0.04);
-    },
-  };
-  return {
-    name: 'drone',
-    mesh: model.group,
-    shape: new CANNON.Box(new CANNON.Vec3(0.12, 0.045, 0.12)),
-    offset: new Vector3(0, 0, 0),
-    mass: 0.5,
-    hold: 'fixed',
-    grip: fixedGrip(0, 0.065, -0.03),
-    grabRadius: 0.15,
-    behavior,
-    sound: 'plastic',
-  };
-}
-
-export function makeRemote(box, drone) {
-  const group = new Group();
-  const shell = lambert(0x3a3d40);
-  const dark = lambert(0x1b1d1f);
-  const casing = new Group();
-  group.add(casing);
-  block(casing, shell, 0.14, 0.022, 0.085, 0, 0, 0);
-  for (const x of [-1, 1]) {
-    block(casing, shell, 0.03, 0.022, 0.05, x * 0.07, -0.004, 0.025);
-    rod(casing, dark, 0.006, 0.006, 0.014, x * 0.05, 0.018, 0.022, 8);
-    const cap = new Mesh(new SphereGeometry(0.009, 8, 6), dark);
-    cap.position.set(x * 0.05, 0.026, 0.022);
-    casing.add(cap);
-  }
-  rod(casing, lambert(0x8e979c), 0.002, 0.002, 0.08, 0.06, 0.05, -0.04, 5).rotation.x = -0.4;
-  block(casing, dark, 0.072, 0.003, 0.056, 0, 0.0115, -0.012);
-  const screen = new Mesh(new PlaneGeometry(0.064, 0.048), new MeshBasicMaterial({ map: drone.behavior.view.texture }));
-  screen.rotation.x = -Math.PI / 2;
-  screen.position.set(0, 0.0135, -0.012);
-  screen.visible = false;
-  casing.add(screen);
-  const behavior = {
-    screen,
-    whileHeld(item, hand) {
-      screen.visible = true;
-      return { turn: hand.turn, curl: HOLD_REMOTE };
-    },
-    release() {
-      screen.visible = false;
-    },
-    reset() {
-      screen.visible = false;
-    },
-  };
-  return {
-    name: 'remote',
-    mesh: group,
-    shape: new CANNON.Box(new CANNON.Vec3(0.085, 0.015, 0.045)),
-    offset: new Vector3(0, 0, 0.005),
-    mass: 0.25,
-    hold: 'fixed',
-    grip: fixedGrip(-0.045, 0.035, -0.06, new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.75)),
-    grabRadius: 0.13,
-    behavior,
-    sound: 'plastic',
   };
 }
 
