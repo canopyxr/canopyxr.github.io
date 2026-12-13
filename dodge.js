@@ -8,11 +8,12 @@ import { bouncy } from './toys.js';
 import { Scoreboard } from './games.js';
 
 export const COURT = new Vector3(0, 0, 300);
+export const HALL = { width: 7.2, length: 9, height: 5 };
 const HALF_WIDTH = 5;
 const HALF_LENGTH = 8;
-const HALL_WIDTH = 7.2;
-const HALL_LENGTH = 9;
-const HEIGHT = 5;
+const HALL_WIDTH = HALL.width;
+const HALL_LENGTH = HALL.length;
+const HEIGHT = HALL.height;
 const BALL_RADIUS = 0.1;
 const GRAVITY = 9.8;
 const ROUND_PAUSE = 4;
@@ -32,6 +33,41 @@ function dodgeballMesh() {
   const band = new Mesh(new TorusGeometry(BALL_RADIUS * 1.005, 0.006, 4, 24), lambert(0xf4f2ec));
   group.add(band);
   return group;
+}
+
+export function buildSportsHall(scene, origin, addCollider) {
+  const solid = (x, y, z, w, h, d, color, surface) => {
+    const mesh = new Mesh(new BoxGeometry(w, h, d), lambert(color));
+    mesh.position.set(origin.x + x, y, origin.z + z);
+    scene.add(mesh);
+    addCollider(new BoxCollider(mesh.position.clone(), new Vector3(w, h, d), undefined, surface));
+    return mesh;
+  };
+  const wallColor = 0xd8dcd6;
+  solid(0, -0.5, 0, HALL_WIDTH * 2 + 0.6, 1, HALL_LENGTH * 2 + 0.6, 0xc99a5b, 'wood');
+  const ceiling = solid(0, HEIGHT + 0.15, 0, HALL_WIDTH * 2 + 0.6, 0.3, HALL_LENGTH * 2 + 0.6, 0x8e979c, 'rock');
+  ceiling.material = new MeshBasicMaterial({ color: 0x7c8388 });
+  for (const side of [-1, 1]) {
+    solid(side * (HALL_WIDTH + 0.15), HEIGHT / 2, 0, 0.3, HEIGHT, HALL_LENGTH * 2, wallColor, 'rock');
+    solid(0, HEIGHT / 2, side * (HALL_LENGTH + 0.15), HALL_WIDTH * 2 + 0.6, HEIGHT, 0.3, wallColor, 'rock');
+    solid(side * (HALL_WIDTH + 0.005 - 0.6), 0.35, 0, 0.3, 0.7, 6, 0x6b4a2b, 'wood');
+    const stripe = new Mesh(new BoxGeometry(HALL_WIDTH * 2, 0.6, 0.02), lambert(side > 0 ? 0x2f6fd0 : 0xc0472e));
+    stripe.position.set(origin.x, 1.2, origin.z + side * (HALL_LENGTH - 0.01));
+    scene.add(stripe);
+  }
+  for (const x of [-4, 0, 4]) {
+    for (const z of [-5, 0, 5]) {
+      const lamp = new Mesh(new BoxGeometry(1.2, 0.06, 0.3), new MeshBasicMaterial({ color: 0xfff6dc }));
+      lamp.position.set(origin.x + x, HEIGHT - 0.03, origin.z + z);
+      scene.add(lamp);
+    }
+  }
+}
+
+export function courtLine(scene, origin, x, z, w, d, color) {
+  const mesh = new Mesh(new BoxGeometry(w, 0.004, d), new MeshBasicMaterial({ color }));
+  mesh.position.set(origin.x + x, 0.002, origin.z + z);
+  scene.add(mesh);
 }
 
 export class Dodgeball {
@@ -90,45 +126,16 @@ export class Dodgeball {
   }
 
   buildHall() {
-    const floorColor = 0xc99a5b;
-    const wallColor = 0xd8dcd6;
-    const solid = (x, y, z, w, h, d, color, surface, physical = true) => {
-      const mesh = new Mesh(new BoxGeometry(w, h, d), lambert(color));
-      mesh.position.set(COURT.x + x, y, COURT.z + z);
-      this.scene.add(mesh);
-      const collider = this.world.add(new BoxCollider(mesh.position.clone(), new Vector3(w, h, d), undefined, surface));
-      if (physical) this.toys.addStatic(collider);
-      return mesh;
-    };
-    solid(0, -0.5, 0, HALL_WIDTH * 2 + 0.6, 1, HALL_LENGTH * 2 + 0.6, floorColor, 'wood');
-    const ceiling = solid(0, HEIGHT + 0.15, 0, HALL_WIDTH * 2 + 0.6, 0.3, HALL_LENGTH * 2 + 0.6, 0x8e979c, 'rock');
-    ceiling.material = new MeshBasicMaterial({ color: 0x7c8388 });
-    for (const side of [-1, 1]) {
-      solid(side * (HALL_WIDTH + 0.15), HEIGHT / 2, 0, 0.3, HEIGHT, HALL_LENGTH * 2, wallColor, 'rock');
-      solid(0, HEIGHT / 2, side * (HALL_LENGTH + 0.15), HALL_WIDTH * 2 + 0.6, HEIGHT, 0.3, wallColor, 'rock');
-      solid(side * (HALL_WIDTH + 0.005 - 0.6), 0.35, 0, 0.3, 0.7, 6, 0x6b4a2b, 'wood');
-      const stripe = new Mesh(new BoxGeometry(HALL_WIDTH * 2, 0.6, 0.02), lambert(side > 0 ? 0x2f6fd0 : 0xc0472e));
-      stripe.position.set(COURT.x, 1.2, COURT.z + side * (HALL_LENGTH - 0.01));
-      this.scene.add(stripe);
-    }
-    const divider = this.world.add(new BoxCollider(new Vector3(COURT.x, HEIGHT / 2, COURT.z), new Vector3(HALL_WIDTH * 2, HEIGHT, 0.1), undefined, 'rock'));
-    this.divider = divider;
-    const line = (x, z, w, d, color) => {
-      const mesh = new Mesh(new BoxGeometry(w, 0.004, d), new MeshBasicMaterial({ color }));
-      mesh.position.set(COURT.x + x, 0.002, COURT.z + z);
-      this.scene.add(mesh);
-    };
+    buildSportsHall(this.scene, COURT, (collider) => {
+      this.world.add(collider);
+      this.toys.addStatic(collider);
+    });
+    this.world.add(new BoxCollider(new Vector3(COURT.x, HEIGHT / 2, COURT.z), new Vector3(HALL_WIDTH * 2, HEIGHT, 0.1), undefined, 'rock'));
+    const line = (x, z, w, d, color) => courtLine(this.scene, COURT, x, z, w, d, color);
     line(0, 0, HALF_WIDTH * 2, 0.08, 0xd23b2b);
     for (const side of [-1, 1]) {
       line(side * HALF_WIDTH, 0, 0.06, HALF_LENGTH * 2, 0xf4f2ec);
       line(0, side * HALF_LENGTH, HALF_WIDTH * 2 + 0.06, 0.06, 0xf4f2ec);
-    }
-    for (const x of [-4, 0, 4]) {
-      for (const z of [-5, 0, 5]) {
-        const lamp = new Mesh(new BoxGeometry(1.2, 0.06, 0.3), new MeshBasicMaterial({ color: 0xfff6dc }));
-        lamp.position.set(COURT.x + x, HEIGHT - 0.03, COURT.z + z);
-        this.scene.add(lamp);
-      }
     }
   }
 

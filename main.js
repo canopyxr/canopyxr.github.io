@@ -16,6 +16,7 @@ import { ToyBox } from './toys.js';
 import { ShootingRange, HoopChallenge, Bowling } from './games.js';
 import { Crates } from './crates.js';
 import { Dodgeball } from './dodge.js';
+import { Volleyball } from './volleyball.js';
 
 const UP = new Vector3(0, 1, 0);
 const SNAP_TURN = Math.PI / 4;
@@ -69,6 +70,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   },
   onToggleMatch: () => toggleMatch(),
   onDodgeball: () => enterDodge(),
+  onVolleyball: () => enterVolleyball(),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -93,6 +95,7 @@ match.onWall = (hit, damage) => crates.hit(hit.collider, damage, hit.position);
 const bowling = new Bowling(scene, toys, level.props.lane, sound);
 toys.buttons[1].action = () => bowling.newGame();
 const dodge = new Dodgeball({ scene, world, toys, sound });
+const volleyball = new Volleyball({ scene, world, sound });
 const wallProbe = makeHit();
 const shootingRange = new ShootingRange(scene, level.props.range, sound);
 const hoop = new HoopChallenge(scene, level.props.hoop, sound);
@@ -179,8 +182,16 @@ function enterDodge() {
   dodge.start();
 }
 
+function enterVolleyball() {
+  if (match.active) toggleMatch();
+  armory.releaseAll();
+  toys.releaseAll();
+  volleyball.openLobby();
+}
+
 function leaveDodge() {
   dodge.stop();
+  volleyball.leave();
   toys.releaseAll();
   placeAtSpawn(lastHandsLocal);
 }
@@ -274,7 +285,7 @@ function handleToys(dt, hands) {
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
   toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
-  toys.gearOpen = !dodge.active;
+  toys.gearOpen = !dodge.active && !volleyball.active;
   const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
   for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
 
@@ -355,15 +366,20 @@ function stepVR(dt, frame, time) {
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld && !dodge.active) toggleMatch();
+  if (menu && !menuHeld && !dodge.active && !volleyball.active) toggleMatch();
   menuHeld = menu;
   const back = Boolean(states[1]?.back);
-  if (back && !backHeld && dodge.active) leaveDodge();
+  if (back && !backHeld && (dodge.active || volleyball.active)) leaveDodge();
   backHeld = back;
   const court = dodge.update(dt, headWorld);
   if (court.teleport) {
     placeAtSpawn(handsLocal, court.teleport.spot, court.teleport.facing);
     court.teleport = null;
+  }
+  const gym = volleyball.update(dt, hands.map((hand) => hand && hand.position), toys.handVelocity, Boolean(states[0]?.thumb), headWorld);
+  if (gym.teleport) {
+    placeAtSpawn(handsLocal, gym.teleport.spot, gym.teleport.facing);
+    gym.teleport = null;
   }
   crates.update(dt, headWorld);
   bowling.update(dt);
