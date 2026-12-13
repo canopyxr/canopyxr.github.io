@@ -362,6 +362,8 @@ export function makeRocket(box) {
     stopHiss() {
       this.hiss?.stop();
       this.hiss = null;
+      this.whistle?.stop();
+      this.whistle = null;
     },
     whileHeld(item, hand) {
       if (this.state === 'idle' && hand.trigger > 0.6) this.light(item);
@@ -384,6 +386,7 @@ export function makeRocket(box) {
       model.flame.visible = true;
       this.stopHiss();
       this.hiss = box.sound.loop('thrust', item.mesh.position);
+      if (item.blastRadius >= HEAVY_BLAST) this.whistle = box.sound.loop('whistle', item.mesh.position);
       item.body.wakeUp();
     },
     collide(item, speed) {
@@ -437,6 +440,7 @@ export function makeRocket(box) {
         return;
       }
       this.hiss?.move(item.mesh.position);
+      this.whistle?.move(item.mesh.position);
       const tailPoint = worldOf(item.mesh, tail);
       if (this.state === 'lit') {
         this.timer -= dt;

@@ -509,6 +509,54 @@ export class Sound {
     this.ring(time, out, 900, 0.3, 0.25, 'square', 0.3);
   }
 
+  whistle(context, out) {
+    const now = context.currentTime;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.55, now + 0.25);
+    gain.connect(out);
+    const tone = context.createOscillator();
+    tone.type = 'sine';
+    tone.frequency.setValueAtTime(2300, now);
+    tone.frequency.exponentialRampToValueAtTime(650, now + 2.6);
+    const wobble = context.createOscillator();
+    wobble.frequency.value = 7;
+    const wobbleDepth = context.createGain();
+    wobbleDepth.gain.value = 25;
+    wobble.connect(wobbleDepth).connect(tone.frequency);
+    tone.connect(gain);
+    const air = context.createBufferSource();
+    air.buffer = this.noise;
+    air.loop = true;
+    const band = context.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = 6;
+    band.frequency.setValueAtTime(3000, now);
+    band.frequency.exponentialRampToValueAtTime(900, now + 2.6);
+    const airLevel = context.createGain();
+    airLevel.gain.value = 0.9;
+    air.connect(band).connect(airLevel).connect(gain);
+    tone.start(now);
+    wobble.start(now);
+    air.start(now, Math.random());
+    tone.onended = () => out.disconnect();
+    return {
+      move(point) {
+        const time = context.currentTime;
+        out.positionX.setValueAtTime(point.x, time);
+        out.positionY.setValueAtTime(point.y, time);
+        out.positionZ.setValueAtTime(point.z, time);
+      },
+      stop() {
+        const time = context.currentTime;
+        gain.gain.setTargetAtTime(0, time, 0.02);
+        tone.stop(time + 0.15);
+        wobble.stop(time + 0.15);
+        air.stop(time + 0.15);
+      },
+    };
+  }
+
   loop(kind, position) {
     if (!this.context) return { move() {}, stop() {} };
     const context = this.context;
@@ -517,6 +565,7 @@ export class Sound {
       positionX: position.x, positionY: position.y, positionZ: position.z,
     });
     out.connect(this.master);
+    if (kind === 'whistle') return this.whistle(context, out);
     const gain = context.createGain();
     gain.gain.value = 0;
     gain.connect(out);
