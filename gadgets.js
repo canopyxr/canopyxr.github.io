@@ -374,7 +374,7 @@ export function makeRocket(box) {
       const ray = new CANNON.RaycastResult();
       box.physics.raycastClosest(from, to, { collisionFilterMask: 1, skipBackfaces: true }, ray);
       const heading = new Vector3(body.velocity.x, body.velocity.y, body.velocity.z).divideScalar(Math.max(speed, 1e-3));
-      const struck = box.hooks.pierce?.(new Vector3(from.x, from.y, from.z), heading, speed * dt * 1.2, 0);
+      const struck = box.hooks.pierce?.(new Vector3(from.x, from.y, from.z), heading, speed * dt * 1.2, 0, item.owner);
       if (!ray.hasHit && !struck) return false;
       if (ray.hasHit && (!struck || ray.distance < struck.distance)) body.position.copy(ray.hitPointWorld);
       else body.position.vadd(new CANNON.Vec3(heading.x * struck.distance, heading.y * struck.distance, heading.z * struck.distance), body.position);
@@ -387,8 +387,10 @@ export function makeRocket(box) {
       this.stopHiss();
       model.flame.visible = false;
       box.effects.explosion(point);
+      if (item.blastRadius > 3) box.effects.explosion(point.clone().add(new Vector3(0, 0.5, 0)));
+      if (item.blastRadius > 4) box.effects.explosion(point.clone().add(new Vector3(0, 1.2, 0)));
       box.sound.boom(point);
-      box.blast(point, 2.6, 6, item.owner);
+      box.blast(point, item.blastRadius ?? 2.6, 6, item.owner, item.blastDamage ?? 1);
       item.owner = null;
       box.hide(item);
       this.state = 'gone';
@@ -733,7 +735,8 @@ export function makeGrenade(box) {
       box.effects.explosion(point);
       box.effects.explosion(point.clone().add(new Vector3(0, 0.3, 0)));
       box.sound.boom(point);
-      box.blast(point, 4, 8);
+      box.blast(point, 4, 8, item.owner);
+      item.owner = null;
       box.hide(item);
       this.state = 'gone';
     },

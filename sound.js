@@ -1,3 +1,5 @@
+const PANNERS = 24;
+
 export class Sound {
   constructor(perches) {
     this.perches = perches;
@@ -20,6 +22,12 @@ export class Sound {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.15;
     this.master.connect(limiter).connect(context.destination);
+    this.panners = Array.from({ length: PANNERS }, () => {
+      const panner = new PannerNode(context, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1.5, rolloffFactor: 1 });
+      panner.connect(this.master);
+      return panner;
+    });
+    this.nextPanner = 0;
 
     const length = context.sampleRate * 2;
     this.noise = context.createBuffer(1, length, context.sampleRate);
@@ -187,11 +195,12 @@ export class Sound {
   }
 
   at(position) {
-    const panner = new PannerNode(this.context, {
-      panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1.5, rolloffFactor: 1,
-      positionX: position.x, positionY: position.y, positionZ: position.z,
-    });
-    panner.connect(this.master);
+    const panner = this.panners[this.nextPanner];
+    this.nextPanner = (this.nextPanner + 1) % PANNERS;
+    const time = this.context.currentTime;
+    panner.positionX.setValueAtTime(position.x, time);
+    panner.positionY.setValueAtTime(position.y, time);
+    panner.positionZ.setValueAtTime(position.z, time);
     return panner;
   }
 
@@ -490,11 +499,16 @@ export class Sound {
   loop(kind, position) {
     if (!this.context) return { move() {}, stop() {} };
     const context = this.context;
-    const out = this.at(position);
+    const out = new PannerNode(context, {
+      panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 1.5, rolloffFactor: 1,
+      positionX: position.x, positionY: position.y, positionZ: position.z,
+    });
+    out.connect(this.master);
     const gain = context.createGain();
     gain.gain.value = 0;
     gain.connect(out);
     const noise = context.createBufferSource();
+    noise.onended = () => out.disconnect();
     noise.buffer = this.noise;
     noise.loop = true;
     const filter = context.createBiquadFilter();

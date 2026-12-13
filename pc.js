@@ -38,7 +38,7 @@ export class DeskControls {
     this.headTurn = new Quaternion();
     this.states = [0, 1].map(() => ({
       local: new Vector3(), turn: new Quaternion(), aim: new Quaternion(), squeeze: 0, trigger: 0,
-      thumb: false, menu: false, back: false, stickX: 0, curl: OPEN,
+      thumb: false, menu: false, back: false, special: false, stickX: 0, curl: OPEN,
     }));
     document.addEventListener('keydown', (event) => {
       if (!this.engaged) return;
@@ -204,6 +204,7 @@ export class DeskControls {
     right.back = this.keys.has('KeyX');
     left.thumb = this.keys.has('KeyC');
     left.menu = this.keys.has('KeyB');
+    left.special = this.keys.has('KeyF');
     return this.states;
   }
 }

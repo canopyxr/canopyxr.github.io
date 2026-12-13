@@ -461,6 +461,10 @@ export function buildLevel(scene, world) {
     crates: CRATES.map(([x, y, z, yaw]) => ({ position: new Vector3(x, y, z), yaw })),
     healthPacks: HEALTH_PACKS.map(([x, z]) => new Vector3(x, 0, z)),
     whiteboard: { position: new Vector3(WHITEBOARD.x, 0, WHITEBOARD.z), yaw: WHITEBOARD.yaw },
+    pads: [
+      ...PADS.map(([x, z]) => ({ position: new Vector3(x, 0.18, z), radius: 0.8 })),
+      { position: new Vector3(TRAMPOLINE.x, 0.36, TRAMPOLINE.z), radius: TRAMPOLINE.size / 2 - 0.2 },
+    ],
   };
   const spawns = SPAWNS.map(([x, z]) => new Vector3(x, 0, z));
   const parkour = {

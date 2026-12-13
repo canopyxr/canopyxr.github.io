@@ -2,7 +2,7 @@ import {
   Group, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3, Quaternion, Color,
 } from 'three';
 import { makeHit } from './physics.js';
-import { buildPistol } from './guns.js';
+import { buildPistol, buildRifle } from './guns.js';
 
 const GRAVITY = 9.8;
 const RADIUS = 0.28;
@@ -52,6 +52,12 @@ const SCORCHED = new Color(0x231f1c);
 const EAR_RELOAD = 10;
 const EAR_GAP = 0.5;
 const EAR_FIRST = [3, 6];
+const GRENADES = 2;
+const PAD_LAUNCH = 5;
+const COVER_HIDE = 1.6;
+const COVER_PEEK = 1.4;
+const COVER_HEAL = 5;
+const helpMark = new MeshBasicMaterial({ color: 0x3fd65a });
 const NOSE_FORWARD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
 function buildBody(color) {
@@ -171,11 +177,72 @@ export class Bot {
     this.carriedBy = -1;
     this.thrower = null;
     this.punchTimer = 0;
+    this.sinceHurt = 10;
     this.sparkTimer = 0;
     this.match = null;
     this.rocket = null;
     this.fetching = null;
     this.fetchTimer = 0;
+    this.pistol = this.gun;
+    this.rifle = buildRifle();
+    this.rifle.group.position.copy(this.pistol.group.position);
+    this.rifle.group.visible = false;
+    this.groups.armR.add(this.rifle.group);
+    this.team = null;
+    this.downed = false;
+    this.reviveProgress = 0;
+    this.downTimer = 0;
+    this.reviver = null;
+    this.reviveTarget = null;
+    this.grenades = GRENADES;
+    this.grenadeTimer = 0;
+    this.lastSeen = new Vector3();
+    this.seenTime = 99;
+    this.cover = null;
+    this.coverCooldown = 0;
+    this.packGoal = null;
+    this.padGoal = null;
+    this.padLaunch = null;
+    this.padCooldown = 0;
+    this.padTimer = 0;
+    this.marker = new Group();
+    for (const [w, h] of [[0.16, 0.05], [0.05, 0.16]]) this.marker.add(new Mesh(new BoxGeometry(w, h, 0.03), helpMark));
+    this.marker.visible = false;
+    scene.add(this.marker);
+  }
+
+  arm(kind) {
+    this.gun.group.visible = false;
+    this.gun = kind === 'rifle' ? this.rifle : this.pistol;
+    this.gun.group.visible = this.parts.armR.attached;
+  }
+
+  lieDown(world) {
+    this.velocity.set(0, 0, 0);
+    const floor = world.raycast(this.position.clone().setY(this.position.y + 1), new Vector3(0, -1, 0), 30, this.hit);
+    if (floor.hit) this.position.y = floor.position.y;
+    this.position.y += 0.1;
+    this.root.rotation.set(0, this.yaw, Math.PI / 2);
+    this.cover = null;
+    this.packGoal = null;
+    this.padGoal = null;
+    this.reviveTarget = null;
+  }
+
+  standUp() {
+    if (!this.downed && this.root.rotation.z === 0) return;
+    this.downed = false;
+    this.root.rotation.set(0, this.yaw, 0);
+    this.position.y = Math.max(0, this.position.y - 0.1);
+    this.marker.visible = false;
+  }
+
+  showDowned(dt) {
+    this.marker.visible = this.downed;
+    if (!this.downed) return;
+    this.marker.position.copy(this.position).add(new Vector3(0, 0.9 + Math.sin(this.walkPhase) * 0.05, 0));
+    this.walkPhase += dt * 3;
+    this.marker.rotation.y += dt * 1.5;
   }
 
   get armed() {
@@ -196,6 +263,7 @@ export class Bot {
     }
     this.legs[0].knee.visible = true;
     this.gun.group.visible = true;
+    this.marker.visible = false;
     this.carriedBy = -1;
     this.thrower = null;
   }
@@ -341,6 +409,19 @@ export class Bot {
     this.salvo = -1;
     for (const ear of this.earRockets) ear.visible = true;
     this.restore();
+    this.standUp();
+    this.downed = false;
+    this.reviveProgress = 0;
+    this.grenades = GRENADES;
+    this.grenadeTimer = 4 + Math.random() * 4;
+    this.seenTime = 99;
+    this.cover = null;
+    this.coverCooldown = 0;
+    this.packGoal = null;
+    this.padGoal = null;
+    this.padLaunch = null;
+    this.padCooldown = 3;
+    this.reviveTarget = null;
     this.route = null;
     this.goal = null;
     this.target = null;
@@ -412,6 +493,15 @@ export class Bot {
         this.velocity.y = BOUNCE;
         this.grounded = false;
         this.leaping = true;
+        const push = this.padLaunch || this.desired;
+        if (push.lengthSq() > 0.04) {
+          this.velocity.x = push.x * PAD_LAUNCH;
+          this.velocity.z = push.z * PAD_LAUNCH;
+        }
+        if (this.padGoal) {
+          this.padGoal = null;
+          this.padLaunch = null;
+        }
       }
     }
   }
@@ -459,6 +549,10 @@ export class Bot {
       this.animate(dt);
       return;
     }
+    this.seenTime += dt;
+    this.grenadeTimer -= dt;
+    this.coverCooldown -= dt;
+    this.padCooldown -= dt;
     this.thinkTimer -= dt;
     if (this.thinkTimer <= 0) {
       this.thinkTimer = 0.25;
@@ -466,15 +560,24 @@ export class Bot {
       const choice = match.pickTarget(this);
       this.target = choice.actor;
       this.visible = choice.visible;
-      if (!this.route && !this.limping && this.grounded && Math.random() < 0.006 && this.position.distanceTo(match.parkour.stumps[0]) < 26) {
+      if (this.target && this.visible) {
+        this.lastSeen.copy(this.target.position);
+        this.seenTime = 0;
+      }
+      if (match.mode !== 'boss' && !this.route && !this.limping && this.grounded && Math.random() < 0.006 && this.position.distanceTo(match.parkour.stumps[0]) < 26) {
         this.route = { stage: -1, perch: 0 };
       }
+      this.plan(match);
     }
 
     this.desired.set(0, 0, 0);
-    const brawling = !this.armed && this.parts.armL.attached;
+    const brawling = !this.armed && this.parts.armL.attached && !this.target?.isBoss;
     if (this.route) this.followRoute(dt, match);
     else if (this.fetching) this.fetch(match, dt);
+    else if (this.reviveTarget) this.goRevive(dt, match);
+    else if (this.packGoal) this.goPack();
+    else if (this.padGoal) this.goPad(dt);
+    else if (this.cover) this.takeCover(dt);
     else if (this.target && this.visible && brawling) this.brawl();
     else if (this.target && this.visible && this.armed) this.fight(dt);
     else this.roam(match);
@@ -486,12 +589,143 @@ export class Bot {
     if (this.position.y < -10) match.kill(this, null);
   }
 
+  plan(match) {
+    const { target } = this;
+    if (this.packGoal && (!this.packGoal.mesh.visible || this.health >= 90)) this.packGoal = null;
+    if (this.reviveTarget && !this.reviveTarget.downed) this.reviveTarget = null;
+    if (this.route || this.fetching || this.carriedBy >= 0) return;
+    if (match.mode === 'boss' && !this.reviveTarget && this.health > 20) this.reviveTarget = match.needsRevive(this);
+    if (this.reviveTarget) return;
+    if (!this.packGoal && this.health < 45) this.packGoal = match.nearestPack(this.position, 22);
+    if (this.packGoal) {
+      this.cover = null;
+      return;
+    }
+    if (!this.cover && this.coverCooldown <= 0 && this.health < 55 && target && this.visible && !this.limping) {
+      const spot = match.coverSpot(this, target);
+      if (spot) this.cover = { spot, threat: target, timer: 8, phase: 'go', clock: 0, side: Math.random() < 0.5 ? -1 : 1 };
+      this.coverCooldown = 6;
+    }
+    if (!this.padGoal && !this.cover && this.padCooldown <= 0 && !this.limping) this.planPad(match);
+    this.planGrenade(match);
+  }
+
+  planPad(match) {
+    const { target } = this;
+    if (target && this.health < 40 && target.position.distanceTo(this.position) < 6) {
+      const pad = match.nearestPad(this.position, 6);
+      if (pad) this.setPad(pad, this.position.clone().sub(target.position));
+      return;
+    }
+    if (target && this.visible) {
+      const to = target.position.clone().sub(this.position).setY(0);
+      if (to.length() < 11 || Math.random() > 0.3) return;
+      const pad = match.nearestPad(this.position, 7, to.normalize());
+      if (pad) this.setPad(pad, target.position.clone().sub(pad.position));
+      return;
+    }
+    if (Math.random() < 0.03) {
+      const pad = match.nearestPad(this.position, 16);
+      if (pad) this.setPad(pad, null);
+    }
+  }
+
+  setPad(pad, launch) {
+    this.padGoal = pad;
+    this.padLaunch = launch && launch.setY(0).lengthSq() > 1e-4 ? launch.normalize() : null;
+    this.padCooldown = 8;
+    this.padTimer = 6;
+    this.goal = null;
+  }
+
+  goPad(dt) {
+    this.padTimer -= dt;
+    if (this.padTimer <= 0) {
+      this.padGoal = null;
+      this.padLaunch = null;
+      return;
+    }
+    this.steer(this.padGoal.position);
+  }
+
+  goPack() {
+    if (this.steer(this.packGoal.mesh.position) < 0.2) this.desired.set(0, 0, 0);
+  }
+
+  takeCover(dt) {
+    const cover = this.cover;
+    cover.timer -= dt;
+    if (cover.timer <= 0 || this.health >= 85 || !cover.threat.alive) {
+      this.cover = null;
+      return;
+    }
+    if (cover.phase === 'go') {
+      if (this.steer(cover.spot) < 0.4) {
+        cover.phase = 'hide';
+        cover.clock = 0;
+      }
+      return;
+    }
+    cover.clock += dt;
+    if (cover.phase === 'hide') {
+      this.health = Math.min(100, this.health + COVER_HEAL * dt);
+      if (cover.clock >= COVER_HIDE) {
+        cover.phase = 'peek';
+        cover.clock = 0;
+      }
+      return;
+    }
+    const away = cover.spot.clone().sub(cover.threat.position).setY(0).normalize();
+    const peek = cover.spot.clone().add(new Vector3(-away.z, 0, away.x).multiplyScalar(cover.side * 1.1));
+    if (this.steer(peek) < 0.2) this.desired.set(0, 0, 0);
+    if (cover.clock >= COVER_PEEK) {
+      cover.phase = 'go';
+      cover.clock = 0;
+    }
+  }
+
+  planGrenade(match) {
+    if (this.grenades <= 0 || this.grenadeTimer > 0 || !this.parts.armL.attached || !match.toys) return;
+    const { target } = this;
+    if (!target || !target.alive) return;
+    const spot = this.visible ? target.position : (this.seenTime < 4 ? this.lastSeen : null);
+    if (!spot) return;
+    const distance = spot.distanceTo(this.position);
+    if (distance < 6 || distance > 20) return;
+    if (Math.random() > (this.visible ? 0.06 : 0.35)) return;
+    this.throwGrenade(match, spot.clone());
+  }
+
+  throwGrenade(match, spot) {
+    this.grenades -= 1;
+    this.grenadeTimer = 7 + Math.random() * 5;
+    const from = this.point(1.15, new Vector3());
+    const time = 0.8 + from.distanceTo(spot) * 0.035;
+    const velocity = new Vector3(
+      (spot.x - from.x) / time,
+      (spot.y + 0.15 - from.y + 0.5 * GRAVITY * time * time) / time,
+      (spot.z - from.z) / time,
+    );
+    match.toys.throwGrenade(from.addScaledVector(velocity.clone().normalize(), 0.3), velocity, this);
+    this.groups.armL.position.z = -0.12;
+    match.sound.mechanism(0, 'slideForward');
+  }
+
+  goRevive(dt, match) {
+    const partner = this.reviveTarget;
+    if (this.steer(partner.position) > 0.9) return;
+    this.desired.set(0, 0, 0);
+    match.reviveTick(this, partner, dt);
+  }
+
   fight(dt) {
     const to = this.target.position.clone().sub(this.position);
     to.y = 0;
     const distance = to.length();
     to.divideScalar(Math.max(distance, 1e-3));
-    const approach = distance > 12 ? 1 : distance < 5 ? -1 : 0;
+    const far = this.target.isBoss ? 16 : 12;
+    const near = this.target.isBoss ? 9 : 5;
+    const approach = distance > far ? 1 : distance < near ? -1 : 0;
     this.strafeTimer -= dt;
     if (this.strafeTimer <= 0) {
       this.strafe = Math.random() < 0.5 ? -1 : 1;
@@ -516,9 +750,13 @@ export class Bot {
   }
 
   roam(match) {
+    if (!this.goal && match.mode === 'boss' && match.boss.alive) {
+      const angle = Math.random() * Math.PI * 2;
+      this.goal = match.boss.position.clone().add(new Vector3(Math.cos(angle) * 10, 0, Math.sin(angle) * 10));
+    }
     if (!this.goal) {
       const stumps = match.parkour.stumps;
-      if (!this.limping && Math.random() < 0.4 && this.position.distanceTo(stumps[0]) < 30) {
+      if (match.mode !== 'boss' && !this.limping && Math.random() < 0.4 && this.position.distanceTo(stumps[0]) < 30) {
         this.route = { stage: -1, perch: 0 };
         return;
       }
@@ -607,13 +845,13 @@ export class Bot {
       const distance = target.position.distanceTo(this.position);
       if (distance > 4 && distance < 24) this.fireRocket(match, target);
     }
+    this.groups.armL.position.z *= 0.85;
     if (!this.armed) {
-      if (target && this.parts.armL.attached && this.punchTimer <= 0 && target.position.distanceTo(this.position) < 1) {
+      if (target && !target.isBoss && this.parts.armL.attached && this.punchTimer <= 0 && target.position.distanceTo(this.position) < 1) {
         this.punchTimer = 0.9;
         this.groups.armL.position.z = -0.08;
         match.punchedBy(this, target);
       }
-      this.groups.armL.position.z *= 0.85;
       return;
     }
     if (!target || Math.abs(turn) > 0.3 || this.reloadTimer > 0) return;

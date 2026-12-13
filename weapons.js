@@ -690,13 +690,13 @@ export class Armory {
     if (gun.idle > 12 || gun.group.position.y < -15) this.respawn(gun);
   }
 
-  setDeathmatch(on) {
+  setDeathmatch(on, kind = 'pistol') {
     this.deathmatch = on;
     this.releaseAll();
     for (const mag of this.looseMags) this.discard(mag);
     this.looseMags.length = 0;
     for (const gun of this.guns) {
-      gun.group.visible = !on || gun.kind === 'pistol';
+      gun.group.visible = !on || gun.kind === kind;
       this.respawn(gun);
     }
   }

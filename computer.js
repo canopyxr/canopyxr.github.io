@@ -83,9 +83,10 @@ function labelTexture(text, wide) {
 }
 
 export class Computer {
-  constructor(scene, world, position, { onLook, onToggleMatch, matchRunning, onDodgeball, onVolleyball }) {
+  constructor(scene, world, position, { onLook, onToggleMatch, matchRunning, onDodgeball, onVolleyball, onBoss }) {
     this.onLook = onLook;
     this.onVolleyball = onVolleyball;
+    this.onBoss = onBoss;
     this.onDodgeball = onDodgeball;
     this.onToggleMatch = onToggleMatch;
     this.matchRunning = matchRunning;
@@ -146,6 +147,7 @@ export class Computer {
     });
     addButton('DODGEBALL', -0.56, -0.15, 0.17, () => this.onDodgeball());
     addButton('VOLLEYBALL', 0.56, -0.15, 0.17, () => this.onVolleyball());
+    addButton('BOSS', 0, -0.15, 0.26, () => this.onBoss());
     [0, 1, 2].forEach((option) => {
       addButton(`OPTION ${option + 1}`, -0.3 + option * 0.3, -0.04, 0.26, () => this.pickOption(option));
     });

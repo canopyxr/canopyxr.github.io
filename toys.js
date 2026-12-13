@@ -406,6 +406,14 @@ export class ToyBox {
     return item;
   }
 
+  giveRide(side, hand, ignite) {
+    if (this.busy(side)) return null;
+    const item = this.spare('purple rocket', 1, makeRideRocket, side, hand);
+    if (ignite) item.behavior.ignite(item);
+    this.sound.mechanism(side, 'magOut');
+    return item;
+  }
+
   drawRocket(side, hand) {
     this.spare('rocket', SPARE_ROCKETS, makeRocket, side, hand);
     this.sound.mechanism(side, 'magOut');
@@ -641,7 +649,12 @@ export class ToyBox {
     }
   }
 
-  blast(center, radius, power, owner = null) {
+  blast(center, radius, power, owner = null, damage = 1) {
+    this.shove(center, radius, power);
+    this.hooks.blast?.(center, radius, owner, damage);
+  }
+
+  shove(center, radius, power) {
     for (const item of this.items) {
       if (item.heldBy !== -1 || item.hidden || item.embedded) continue;
       const offset = item.mesh.position.clone().sub(center);
@@ -654,13 +667,15 @@ export class ToyBox {
       item.body.wakeUp();
       item.body.velocity.vadd(toVec(push), item.body.velocity);
     }
-    this.hooks.blast?.(center, radius, owner);
   }
 
-  launchRocket(position, direction, speed, owner = null, boost = 2.5) {
+  launchRocket(position, direction, speed, owner = null, boost = 2.5, size = 1, radius = null, damage = 1) {
     const turn = new Quaternion().setFromUnitVectors(Y_AXIS, direction);
     const item = this.add({ ...makeRocket(this), position, quaternion: turn, tag: 'spare' });
     item.temporary = true;
+    item.mesh.scale.setScalar(size);
+    item.blastRadius = radius;
+    item.blastDamage = damage;
     item.boost = boost;
     item.owner = owner;
     item.body.wakeUp();
@@ -669,9 +684,10 @@ export class ToyBox {
     return item;
   }
 
-  throwGrenade(position, velocity) {
+  throwGrenade(position, velocity, owner = null) {
     const item = this.add({ ...makeGrenade(this), position, tag: 'spare' });
     item.temporary = true;
+    item.owner = owner;
     item.behavior.state = 'armed';
     item.behavior.release(item, 1);
     item.body.wakeUp();

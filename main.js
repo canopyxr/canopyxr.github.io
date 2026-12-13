@@ -85,14 +85,15 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onToggleMatch: () => toggleMatch(),
   onDodgeball: () => enterDodge(),
   onVolleyball: () => enterVolleyball(),
+  onBoss: () => enterBoss(),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
 match.effects = toys.effects;
 toys.hooks.strike = (item, speed) => match.hitByToy(item, speed);
 toys.hooks.paint = (origin, direction, limit) => match.paintProbe(origin, direction, limit);
-toys.hooks.blast = (center, radius, owner) => {
-  match.explode(center, radius, owner);
+toys.hooks.blast = (center, radius, owner, damage) => {
+  match.explode(center, radius, owner, damage);
   crates.blast(center, radius);
   if (headWorld.distanceTo(center) < radius + 1) {
     inputs.pulse(0, 0.8, 120);
@@ -107,6 +108,14 @@ crates.onSmash = (center) => {
   toys.archery.clearNear(center, 1.2);
 };
 match.onWall = (hit, damage) => crates.hit(hit.collider, damage, hit.position);
+match.onStomp = (center, radius) => {
+  crates.blast(center, radius);
+  toys.shove(center, radius, 7);
+  if (headWorld.distanceTo(center) < radius + 2) {
+    inputs.pulse(0, 1, 200);
+    inputs.pulse(1, 1, 200);
+  }
+};
 const bowling = new Bowling(scene, toys, level.props.lane, sound);
 toys.buttons[1].action = () => bowling.newGame();
 const dodge = new Dodgeball({ scene, world, toys, sound });
@@ -117,7 +126,7 @@ const hoop = new HoopChallenge(scene, level.props.hoop, sound);
 toys.addButton(level.props.range.button, () => shootingRange.start());
 toys.addButton(level.props.hoop.button, () => hoop.start());
 toys.hooks.target = (origin, direction, limit) => shootingRange.target(origin, direction, limit);
-toys.hooks.pierce = (origin, direction, limit, damage) => match.pierce(origin, direction, limit, damage);
+toys.hooks.pierce = (origin, direction, limit, damage, owner) => match.pierce(origin, direction, limit, damage, owner);
 toys.hooks.basket = () => hoop.basket();
 match.toys = toys;
 match.clean = (group) => {
@@ -170,6 +179,8 @@ let started = false;
 let previousTime = 0;
 let underwater = false;
 let backHeld = false;
+let rideHeld = false;
+let quitHeld = false;
 let lastHandsLocal = [null, null];
 let swingVelocities = null;
 const desk = new DeskControls(stage);
@@ -187,6 +198,10 @@ function pistolAhead(spot, facing) {
 }
 
 function toggleMatch() {
+  if (match.bossMode) {
+    leaveBoss();
+    return;
+  }
   match.toggle(headWorld);
   armory.setDeathmatch(match.active);
   if (match.active) pistolAhead(headWorld, avatar.facing(headWorldTurn));
@@ -194,6 +209,7 @@ function toggleMatch() {
 }
 
 function enterDodge() {
+  if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   armory.releaseAll();
   toys.releaseAll();
@@ -201,6 +217,7 @@ function enterDodge() {
 }
 
 function enterVolleyball() {
+  if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   armory.releaseAll();
   toys.releaseAll();
@@ -212,6 +229,51 @@ function leaveDodge() {
   volleyball.leave();
   toys.releaseAll();
   placeAtSpawn(lastHandsLocal);
+}
+
+function clearSpot(spot, radius, height) {
+  return world.overlap(spot.clone().setY(spot.y + height), radius, new Vector3()) <= 0;
+}
+
+function enterBoss() {
+  if (dodge.active || volleyball.active) {
+    dodge.stop();
+    volleyball.leave();
+  }
+  if (match.active) toggleMatch();
+  armory.releaseAll();
+  toys.releaseAll();
+  armory.setDeathmatch(true, 'rifle');
+  const start = level.spawn.clone();
+  const bossSpot = match.spawns
+    .filter((spot) => spot.distanceTo(start) > 18 && clearSpot(spot, 1.1, 1.3))
+    .sort((a, b) => a.distanceTo(start) - b.distanceTo(start))[0] || match.spawns[0];
+  const facing = Math.atan2(-(bossSpot.x - start.x), -(bossSpot.z - start.z));
+  const back = new Vector3(Math.sin(facing), 0, Math.cos(facing));
+  const across = new Vector3(back.z, 0, -back.x);
+  const allySpots = [[-1.6, 0.6], [1.6, 0.6], [-2.6, 1.8], [2.6, 1.8], [0, 2.2]].map(([side, behind]) => {
+    const spot = start.clone().addScaledVector(across, side).addScaledVector(back, behind);
+    return clearSpot(spot, 0.32, 0.35) ? spot : match.randomSpot();
+  });
+  placeAtSpawn(lastHandsLocal, start, facing);
+  locomotion.toWorld(headLocal, headWorld);
+  match.startBoss(headWorld, start, allySpots, bossSpot);
+  armory.dropAhead('rifle', start.clone().addScaledVector(back, -0.6), facing);
+  computer.draw();
+}
+
+function leaveBoss() {
+  match.stop();
+  armory.setDeathmatch(false);
+  toys.releaseAll();
+  placeAtSpawn(lastHandsLocal);
+  computer.draw();
+}
+
+function rifleAhead() {
+  const facing = avatar.facing(headWorldTurn);
+  const ahead = new Vector3(-Math.sin(facing), 0, -Math.cos(facing));
+  armory.dropAhead('rifle', headWorld.clone().setY(locomotion.rig.y).addScaledVector(ahead, 0.6), facing);
 }
 
 function spawnInMatch(handsLocal, spot) {
@@ -388,8 +450,14 @@ function play(dt, time, states, handsLocal, alive) {
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld && !dodge.active && !volleyball.active) toggleMatch();
+  if (menu && !menuHeld && !dodge.active && !volleyball.active && !match.bossMode) toggleMatch();
   menuHeld = menu;
+  const ride = match.bossMode && Boolean(desk.active ? states[0]?.special : states[0]?.menu);
+  if (ride && !rideHeld && alive && hands[0]) toys.giveRide(0, hands[0], desk.active);
+  rideHeld = ride;
+  const quit = match.bossMode && Boolean(desk.active ? states[1]?.back : states[0]?.thumb && !armory.gunIn(0));
+  if (quit && !quitHeld) leaveBoss();
+  quitHeld = quit;
   const back = Boolean(states[1]?.back);
   if (back && !backHeld && (dodge.active || volleyball.active)) leaveDodge();
   backHeld = back;
@@ -420,6 +488,9 @@ function play(dt, time, states, handsLocal, alive) {
     inputs.pulse(1, 0.6, 80);
   }
   if (events.respawn) spawnInMatch(handsLocal, events.respawn);
+  if (events.revived) rifleAhead();
+  if (events.knock) locomotion.velocity.add(events.knock);
+  if (events.finished) leaveBoss();
   avatar.root.visible = !match.active || match.player.alive;
   showAvatar(dt, states, poses, anchors);
   setUnderwater(locomotion.headUnderwater);
@@ -552,7 +623,7 @@ function stepPC(dt, time) {
   if (alive) {
     locomotion.toWorld(headLocal, headWorld);
     const grounded = world.raycast(headWorld, DOWN, headLocal.y + 0.08, wallProbe).hit;
-    desk.walk(locomotion.yaw, grounded, locomotion.velocity);
+    desk.walk(locomotion.yaw, grounded && locomotion.thrust.lengthSq() === 0, locomotion.velocity);
     locomotion.update(dt, headLocal, [null, null]);
     if (locomotion.rig.y < -20) placeAtSpawn([null, null]);
   }

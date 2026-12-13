@@ -4,11 +4,17 @@ import {
 } from 'three';
 import { makeHit } from './physics.js';
 import { Bot } from './bots.js';
+import { Boss } from './boss.js';
 
 const GRAVITY = 9.8;
 const RESPAWN_DELAY = 3;
 const PACK_HEAL = 50;
 const PACK_RESPAWN = 20;
+const REVIVE_TIME = 3;
+const AUTO_REVIVE = 10;
+const REVIVE_REACH = 1.5;
+const ALLIES = 5;
+const RESULT_TIME = 6;
 const BOTS = [
   { name: 'RUST', color: 0xc0472e },
   { name: 'BOLT', color: 0x2f6fd0 },
@@ -37,6 +43,11 @@ class PlayerActor {
     this.position = new Vector3();
     this.health = 100;
     this.alive = true;
+    this.downed = false;
+    this.team = null;
+    this.reviveProgress = 0;
+    this.downTimer = 0;
+    this.reviver = null;
     this.kills = 0;
     this.deaths = 0;
     this.sinceHurt = 10;
@@ -77,6 +88,13 @@ export class Deathmatch {
     this.parkour = level.parkour;
     this.spawns = level.spawns.filter((spot) => world.overlap(spot.clone().add(new Vector3(0, 0.35, 0)), 0.32, new Vector3()) <= 0);
     this.allBots = BOTS.map(({ name, color }) => new Bot(scene, name, color));
+    this.boss = new Boss(scene);
+    this.mode = 'deathmatch';
+    this.botCount = 0;
+    this.pads = level.props.pads;
+    this.result = null;
+    this.resultTimer = 0;
+    this.revivingBot = null;
     this.player = new PlayerActor();
     this.skill = DIFFICULTY[1];
     this.bots = [];
@@ -87,7 +105,7 @@ export class Deathmatch {
     this.hurtFlash = 0;
     this.feed = '';
     this.feedTimer = 0;
-    this.events = { died: false, respawn: null, hurt: false };
+    this.events = { died: false, respawn: null, hurt: false, revived: false, knock: null, finished: false };
     this.effects = null;
     this.clean = null;
     this.toys = null;
@@ -158,6 +176,200 @@ export class Deathmatch {
     });
   }
 
+  get bossMode() {
+    return this.active && this.mode === 'boss';
+  }
+
+  foes(a, b) {
+    return a !== b && !(a.team && a.team === b.team);
+  }
+
+  nearestPack(position, range) {
+    let best = null;
+    let bestDistance = range;
+    for (const pack of this.packs) {
+      if (!pack.mesh.visible) continue;
+      const distance = pack.mesh.position.distanceTo(position);
+      if (distance < bestDistance) {
+        best = pack;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  nearestPad(position, range, direction = null) {
+    let best = null;
+    let bestDistance = range;
+    for (const pad of this.pads) {
+      const offset = pad.position.clone().sub(position).setY(0);
+      const distance = offset.length();
+      if (distance > bestDistance) continue;
+      if (direction && distance > 0.5 && offset.divideScalar(distance).dot(direction) < 0.4) continue;
+      best = pad;
+      bestDistance = distance;
+    }
+    return best;
+  }
+
+  coverSpot(bot, threat) {
+    const eye = threat.chest(new Vector3());
+    let best = null;
+    let bestDistance = 14;
+    for (const collider of this.world.colliders) {
+      const top = collider.top ?? collider.center.y + collider.half.y;
+      const bottom = collider.bottom ?? collider.center.y - collider.half.y;
+      if (top < 1.1 || bottom > 0.4) continue;
+      const size = collider.radius ?? Math.max(collider.half.x, collider.half.z);
+      if (size > 3) continue;
+      const base = collider.center.clone().setY(0);
+      if (base.distanceTo(bot.position) > bestDistance + size) continue;
+      const away = base.clone().sub(threat.position).setY(0);
+      if (away.lengthSq() < 1e-4) continue;
+      const spot = base.addScaledVector(away.normalize(), size + 0.55);
+      const distance = spot.distanceTo(bot.position);
+      if (distance > bestDistance) continue;
+      if (this.world.overlap(spot.clone().setY(0.4), 0.3, new Vector3()) > 0) continue;
+      if (this.clearShot(eye, spot.clone().setY(0.9))) continue;
+      best = spot;
+      bestDistance = distance;
+    }
+    return best;
+  }
+
+  needsRevive(bot) {
+    let best = null;
+    let bestDistance = 30;
+    for (const actor of [this.player, ...this.bots]) {
+      if (!actor.downed || actor === bot) continue;
+      if (actor.reviver && actor.reviver !== bot && actor.reviver.alive && actor.reviver.reviveTarget === actor) continue;
+      if (this.boss.alive && this.boss.position.distanceTo(actor.position) < 3.5) continue;
+      const distance = actor.position.distanceTo(bot.position);
+      if (distance < bestDistance) {
+        best = actor;
+        bestDistance = distance;
+      }
+    }
+    if (best) best.reviver = bot;
+    return best;
+  }
+
+  reviveTick(helper, actor, dt) {
+    if (!actor.downed) return;
+    actor.reviveProgress += dt;
+    if (actor.reviveProgress >= REVIVE_TIME) this.revivePartner(actor, helper);
+  }
+
+  revivePartner(actor, helper) {
+    actor.downed = false;
+    actor.alive = true;
+    actor.reviveProgress = 0;
+    actor.reviver = null;
+    this.announce(helper === actor ? `${actor.name} IS BACK` : `${helper.name} > ${actor.name} UP`);
+    this.sound.heal(actor.position.clone().setY(actor.position.y + 0.8));
+    if (actor === this.player) {
+      actor.health = 50;
+      actor.sinceHurt = 0;
+      this.events.revived = true;
+      return;
+    }
+    actor.standUp();
+    actor.health = 60;
+  }
+
+  startBoss(head, start, allySpots, bossSpot) {
+    if (this.active) this.stop();
+    this.mode = 'boss';
+    this.active = true;
+    this.result = null;
+    this.player.follow(head);
+    this.player.team = 'blue';
+    this.player.health = 100;
+    this.player.alive = true;
+    this.player.downed = false;
+    this.player.reviveProgress = 0;
+    for (const bot of this.allBots) {
+      bot.alive = false;
+      bot.root.visible = false;
+    }
+    this.bots = this.allBots.slice(0, ALLIES);
+    this.bots.forEach((bot, index) => {
+      bot.team = 'blue';
+      bot.arm('rifle');
+      bot.spawn(allySpots[index]);
+      bot.yaw = Math.atan2(-(bossSpot.x - bot.position.x), -(bossSpot.z - bot.position.z));
+    });
+    this.boss.spawn(bossSpot, Math.atan2(-(start.x - bossSpot.x), -(start.z - bossSpot.z)));
+    this.actors = [this.player, ...this.bots, this.boss];
+    for (const actor of this.actors) {
+      actor.kills = 0;
+      actor.deaths = 0;
+    }
+    this.hud.visible = true;
+    this.strap.visible = true;
+    for (const pack of this.packs) {
+      pack.mesh.visible = true;
+      pack.timer = 0;
+    }
+    this.announce('BOSS BATTLE');
+    this.sound.chime(true);
+  }
+
+  finishBoss() {
+    if (this.result) return;
+    this.result = 'VICTORY';
+    this.resultTimer = RESULT_TIME;
+    this.announce(this.result);
+    this.sound.chime(true);
+  }
+
+  stompAt(center, radius, boss) {
+    this.effects?.explosion(center.clone().setY(center.y + 0.2));
+    for (let i = 0; i < 18; i++) {
+      const angle = (i / 18) * Math.PI * 2;
+      const out = new Vector3(Math.cos(angle), 0.15, Math.sin(angle));
+      this.effects?.smoke(center.clone().addScaledVector(out, 0.6).setY(0.15), out.multiplyScalar(4), 0.18, 0.8, 0xb9a88a);
+    }
+    this.sound.boom(center);
+    this.onStomp?.(center, radius);
+    for (const actor of this.actors) {
+      if (!actor.alive || !this.foes(boss, actor)) continue;
+      const offset = actor.position.clone().sub(center).setY(0);
+      const distance = offset.length();
+      if (distance > radius) continue;
+      const falloff = 1 - distance / radius;
+      const push = distance > 1e-3 ? offset.divideScalar(distance) : new Vector3(1, 0, 0);
+      const knock = push.multiplyScalar(7 * falloff).setY(4.5 * falloff);
+      if (actor === this.player) {
+        this.events.knock = knock;
+        this.damage(actor, 40 * falloff + 5, boss, null);
+      } else {
+        actor.velocity.add(knock);
+        actor.leaping = true;
+        actor.grounded = false;
+        this.damage(actor, 55 * falloff + 5, boss, null, 'legs');
+      }
+    }
+  }
+
+  scrap(center, colors, count, size) {
+    const shape = new BoxGeometry(size, size, size);
+    const materials = colors.map((color) => new MeshLambertMaterial({ color, flatShading: true }));
+    for (let i = 0; i < count; i++) {
+      const mesh = new Mesh(shape, materials[i % materials.length]);
+      mesh.position.copy(center).add(new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(1.4));
+      this.scene.add(mesh);
+      this.debris.push({
+        mesh,
+        velocity: new Vector3(Math.random() * 8 - 4, Math.random() * 6 + 2, Math.random() * 8 - 4),
+        spin: new Vector3(Math.random() * 10, Math.random() * 10, Math.random() * 10),
+        life: 5,
+        radius: size / 2,
+        hit: makeHit(),
+      });
+    }
+  }
+
   updatePacks(dt, hands) {
     for (const pack of this.packs) {
       if (!pack.mesh.visible) {
@@ -197,7 +409,8 @@ export class Deathmatch {
 
   configure({ bots, difficulty }) {
     this.skill = DIFFICULTY[difficulty];
-    if (bots === this.bots.length) return;
+    this.botCount = bots;
+    if (this.bossMode || bots === this.bots.length) return;
     for (const bot of this.allBots.slice(bots)) {
       bot.alive = false;
       bot.root.visible = false;
@@ -214,6 +427,7 @@ export class Deathmatch {
   }
 
   start(head) {
+    this.mode = 'deathmatch';
     this.active = true;
     this.player.follow(head);
     for (const actor of this.actors) {
@@ -236,6 +450,21 @@ export class Deathmatch {
   stop() {
     this.active = false;
     this.carried = [null, null];
+    if (this.mode === 'boss') {
+      this.boss.hide();
+      for (const bot of this.allBots) {
+        bot.team = null;
+        bot.arm('pistol');
+        bot.standUp();
+        bot.downed = false;
+      }
+      this.player.team = null;
+      this.player.downed = false;
+      this.mode = 'deathmatch';
+      this.result = null;
+      this.bots = this.allBots.slice(0, this.botCount);
+      this.actors = [this.player, ...this.bots];
+    }
     for (const bot of this.allBots) if (bot.alive) bot.letGoOfRocket();
     for (const bot of this.allBots) {
       bot.alive = false;
@@ -287,7 +516,7 @@ export class Deathmatch {
     let bestScore = Infinity;
     let bestVisible = false;
     for (const actor of this.actors) {
-      if (actor === bot || !actor.alive) continue;
+      if (!actor.alive || !this.foes(bot, actor)) continue;
       const distance = actor.position.distanceTo(bot.position);
       if (distance > 40) continue;
       const visible = this.clearShot(eye, actor.chest(new Vector3()));
@@ -306,7 +535,7 @@ export class Deathmatch {
     let limit = wall.hit ? wall.fraction : range;
     let struck = null;
     for (const actor of this.actors) {
-      if (actor === shooter || !actor.alive) continue;
+      if (!actor.alive || !this.foes(shooter, actor)) continue;
       const t = actor.rayHit(origin, direction, limit);
       if (t !== null) {
         limit = t;
@@ -324,6 +553,7 @@ export class Deathmatch {
     }
     if (struck) {
       this.damage(struck, damage, shooter, end, struck === this.player ? null : struck.struckPart);
+      if (struck.isBoss && shooter === this.player) this.sound.clink(end, 0.6);
       return end;
     }
     return null;
@@ -332,7 +562,7 @@ export class Deathmatch {
   probe(origin, direction, limit) {
     let nearest = null;
     for (const actor of this.actors) {
-      if (actor === this.player || !actor.alive) continue;
+      if (!actor.alive || !this.foes(this.player, actor)) continue;
       const t = actor.rayHit(origin, direction, nearest ?? limit);
       if (t !== null) nearest = t;
     }
@@ -352,7 +582,14 @@ export class Deathmatch {
   }
 
   damage(actor, amount, attacker, point, part = 'torso') {
-    if (!actor.alive) return;
+    if (!actor.alive || this.result) return;
+    if (actor.isBoss) {
+      if (actor.hurt(attacker && attacker !== this.player ? amount * 0.5 : amount, part)) {
+        if (attacker) attacker.kills += 1;
+        this.finishBoss();
+      }
+      return;
+    }
     if (actor === this.player) {
       actor.health -= amount;
       actor.sinceHurt = 0;
@@ -363,6 +600,7 @@ export class Deathmatch {
       return;
     }
     actor.flash = 0.08;
+    actor.sinceHurt = 0;
     if (attacker === this.player && point) this.sound.clink(point, 0.8);
     const outcome = actor.hurt(part || 'torso', amount);
     if (outcome) this.dismember(actor, outcome, point);
@@ -421,6 +659,7 @@ export class Deathmatch {
 
   punch(point, velocity, side, multiplier = 1, reach = 0.05) {
     if (!this.active || !this.player.alive) return 0;
+    if (this.bossMode) return this.punchBoss(point, velocity, side, multiplier);
     for (const bot of this.bots) {
       const part = this.reachable(bot, point, reach);
       if (!part) continue;
@@ -439,6 +678,19 @@ export class Deathmatch {
     return 0;
   }
 
+  punchBoss(point, velocity, side, multiplier) {
+    const { boss } = this;
+    if (!boss.alive || point.distanceTo(boss.position) > 4 || !boss.touching(point, 0.05)) return 0;
+    const speed = velocity.length();
+    const last = this.punched[side].get(boss) ?? -1;
+    if (speed < 2 || this.time - last < 0.35) return 0;
+    this.punched[side].set(boss, this.time);
+    this.sound.punch(point, Math.min(1, speed / 5));
+    this.effects?.spark(point, 4, 2);
+    this.damage(boss, Math.min(25, (speed - 1) * 10) * multiplier, this.player, point, 'torso');
+    return Math.min(1, speed / 5);
+  }
+
   punchedBy(bot, target) {
     const point = target.chest(new Vector3());
     this.sound.punch(point, 0.7);
@@ -452,13 +704,20 @@ export class Deathmatch {
     this.damage(bot, amount, bot.thrower, null, part);
   }
 
-  explode(center, radius, owner) {
+  explode(center, radius, owner, strength = 1) {
     if (!this.active) return;
+    const source = owner || this.player;
     for (const actor of this.actors) {
       if (!actor.alive) continue;
-      const distance = actor.chest(new Vector3()).distanceTo(center);
+      if (actor !== source && !this.foes(source, actor)) continue;
+      if (actor.isBoss && source === actor) continue;
+      const distance = actor.isBoss ? Math.max(0, actor.chest(new Vector3()).distanceTo(center) - 1) : actor.chest(new Vector3()).distanceTo(center);
       if (distance > radius) continue;
       const falloff = 1 - distance / radius;
+      if (actor.isBoss) {
+        this.damage(actor, 95 * falloff * strength, source, center, 'torso');
+        continue;
+      }
       if (actor !== this.player) {
         const push = actor.position.clone().sub(center).setY(0);
         if (push.lengthSq() > 1e-6) push.normalize();
@@ -467,13 +726,21 @@ export class Deathmatch {
         actor.leaping = true;
         actor.grounded = false;
       }
-      this.damage(actor, (actor === this.player ? 60 : 95) * falloff, owner || this.player, null, 'torso');
+      const scale = source.isBoss ? (actor === this.player ? 0.6 : 0.45) : 1;
+      this.damage(actor, (actor === this.player ? 60 : 95) * falloff * scale * strength, source, null, 'torso');
     }
   }
 
   hitByToy(item, speed) {
     if (!this.active) return false;
     const point = item.mesh.position;
+    if (this.bossMode) {
+      if (!this.boss.alive || !this.boss.touching(point, 0.08)) return false;
+      const amount = item.behavior?.damage ?? Math.min(40, speed * item.body.mass * 3);
+      this.sound.punch(point, Math.min(1, amount / 30));
+      this.damage(this.boss, amount, this.player, point, 'torso');
+      return this.boss.root;
+    }
     for (const bot of this.bots) {
       const part = this.reachable(bot, point, 0.08);
       if (!part) continue;
@@ -486,25 +753,37 @@ export class Deathmatch {
     return false;
   }
 
-  pierce(origin, direction, limit, damage) {
+  pierce(origin, direction, limit, damage, owner = null) {
     if (!this.active) return null;
+    const source = owner || this.player;
     let found = null;
     let hit = null;
+    if (this.boss.alive && this.foes(source, this.boss)) {
+      const t = this.boss.rayHit(origin, direction, limit);
+      if (t !== null) {
+        found = { distance: t, parent: this.boss.root };
+        hit = { bot: this.boss, part: this.boss.struckPart };
+      }
+    }
     for (const bot of this.bots) {
-      if (!bot.alive) continue;
+      if (!bot.alive || !this.foes(source, bot)) continue;
       const t = bot.rayHit(origin, direction, found ? found.distance : limit);
       if (t !== null) {
         found = { distance: t, parent: bot.parts[bot.struckPart].group };
         hit = { bot, part: bot.struckPart };
       }
     }
-    if (hit && damage > 0) this.damage(hit.bot, damage, this.player, origin.clone().addScaledVector(direction, found.distance), hit.part);
+    if (hit && damage > 0) this.damage(hit.bot, damage, source, origin.clone().addScaledVector(direction, found.distance), hit.part);
     return found;
   }
 
   paintProbe(origin, direction, limit) {
     if (!this.active) return null;
     let found = null;
+    if (this.boss.alive) {
+      const t = this.boss.rayHit(origin, direction, limit);
+      if (t !== null) found = { distance: t, parent: this.boss.root };
+    }
     for (const bot of this.bots) {
       if (!bot.alive) continue;
       const t = bot.rayHit(origin, direction, found ? found.distance : limit);
@@ -516,7 +795,7 @@ export class Deathmatch {
   grabBot(side, point) {
     if (!this.active || !this.player.alive) return false;
     for (const bot of this.bots) {
-      if (!bot.alive || bot.carriedBy >= 0) continue;
+      if (!bot.alive || bot.carriedBy >= 0 || !this.foes(this.player, bot)) continue;
       if (bot.grabPoint(new Vector3()).distanceTo(point) > 0.35) continue;
       bot.carriedBy = side;
       bot.route = null;
@@ -552,6 +831,10 @@ export class Deathmatch {
 
   kill(actor, attacker, how) {
     if (!actor.alive) return;
+    if (this.bossMode) {
+      this.downPartner(actor, attacker);
+      return;
+    }
     actor.alive = false;
     actor.health = 0;
     actor.deaths += 1;
@@ -570,6 +853,27 @@ export class Deathmatch {
     actor.root.visible = false;
     this.sound.thud(actor.chest(new Vector3()), 1);
     this.burst(actor);
+  }
+
+  downPartner(actor, attacker) {
+    actor.alive = false;
+    actor.downed = true;
+    actor.health = 0;
+    actor.deaths += 1;
+    actor.reviveProgress = 0;
+    actor.reviver = null;
+    actor.downTimer = AUTO_REVIVE;
+    if (attacker && attacker !== actor) attacker.kills += 1;
+    this.announce(`${actor.name} IS DOWN`);
+    if (actor === this.player) {
+      this.events.died = true;
+    } else {
+      actor.letGoOfRocket();
+      if (actor.carriedBy >= 0) this.carried[actor.carriedBy] = null;
+      actor.carriedBy = -1;
+      actor.lieDown(this.world);
+      this.sound.thud(actor.chest(new Vector3()), 1);
+    }
   }
 
   burst(bot) {
@@ -598,9 +902,16 @@ export class Deathmatch {
     this.events.died = false;
     this.events.respawn = null;
     this.events.hurt = false;
+    this.events.revived = false;
+    this.events.knock = null;
+    this.events.finished = false;
     if (!this.active) return this.events;
     this.time += dt;
     const { player } = this;
+    if (this.bossMode) {
+      this.updateBoss(dt, head, hands);
+      return this.events;
+    }
 
     if (player.alive) {
       player.follow(head);
@@ -645,6 +956,64 @@ export class Deathmatch {
     return this.events;
   }
 
+  updateBoss(dt, head, hands) {
+    const { player } = this;
+    if (player.alive) {
+      player.follow(head);
+      player.sinceHurt += dt;
+      if (player.sinceHurt > 4) player.health = Math.min(100, player.health + 15 * dt);
+    }
+    const partners = [player, ...this.bots];
+    const before = new Map(partners.map((actor) => [actor, actor.reviveProgress]));
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      bot.update(dt, this);
+      bot.sinceHurt += dt;
+      if (bot.sinceHurt > 4) bot.health = Math.min(100, bot.health + 10 * dt);
+    }
+    this.revivingBot = null;
+    if (player.alive && !this.result) {
+      for (const bot of this.bots) {
+        if (!bot.downed) continue;
+        if (Math.hypot(player.position.x - bot.position.x, player.position.z - bot.position.z) > REVIVE_REACH) continue;
+        this.reviveTick(player, bot, dt);
+        this.revivingBot = bot;
+        break;
+      }
+    }
+    for (const actor of partners) {
+      if (!actor.downed) continue;
+      if (actor.reviveProgress === before.get(actor)) actor.reviveProgress = Math.max(0, actor.reviveProgress - dt * 0.5);
+      if (this.result) continue;
+      actor.downTimer -= dt;
+      if (actor.downTimer <= 0) this.revivePartner(actor, actor);
+    }
+    for (const bot of this.bots) bot.showDowned(dt);
+    this.boss.update(dt, this);
+    if (this.result) {
+      this.resultTimer -= dt;
+      if (this.resultTimer <= 0) this.events.finished = true;
+    }
+    this.updatePacks(dt, hands);
+    this.stepDebris(dt);
+    for (const slot of this.tracers) {
+      slot.life -= dt;
+      slot.mesh.visible = slot.life > 0;
+    }
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt);
+    this.feedTimer -= dt;
+    const material = this.overlay.material;
+    if (!player.alive) {
+      material.color.set(0x3a0505);
+      material.opacity = 0.7 - Math.min(0.4, player.reviveProgress * 0.13);
+    } else {
+      material.color.set(0x8a0e0e);
+      material.opacity = this.hurtFlash * 1.2 + (player.health < 35 ? 0.12 : 0);
+    }
+    this.overlay.visible = material.opacity > 0.01;
+    this.drawHud();
+  }
+
   stepDebris(dt) {
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const chunk = this.debris[i];
@@ -673,8 +1042,12 @@ export class Deathmatch {
   drawHud() {
     const { player } = this;
     const rank = this.standings().indexOf(player) + 1;
-    const feed = this.feedTimer > 0 ? this.feed : '';
-    const key = `${Math.ceil(player.health)}|${player.kills}|${player.deaths}|${rank}|${feed}|${player.alive}`;
+    let feed = this.feedTimer > 0 ? this.feed : '';
+    if (this.bossMode && this.result) feed = this.result;
+    else if (this.bossMode && this.revivingBot) feed = `REVIVE ${Math.floor((this.revivingBot.reviveProgress / REVIVE_TIME) * 100)}%`;
+    else if (this.bossMode && player.downed) feed = player.reviveProgress > 0 ? `HELP ${Math.floor((player.reviveProgress / REVIVE_TIME) * 100)}%` : `UP IN ${Math.ceil(player.downTimer)}`;
+    const line = this.bossMode ? `BOSS ${Math.ceil(Math.max(0, this.boss.health))}` : `K ${player.kills}  D ${player.deaths}  #${rank}`;
+    const key = `${Math.ceil(player.health)}|${line}|${feed}|${player.alive}`;
     if (key === this.hudKey) return;
     this.hudKey = key;
     const context = this.hudCanvas.getContext('2d');
@@ -683,14 +1056,14 @@ export class Deathmatch {
     context.textBaseline = 'top';
     context.font = `bold 26px ${FONT}`;
     context.fillStyle = '#cfe8c4';
-    context.fillText(player.alive ? 'HP' : 'DEAD', 10, 10);
+    context.fillText(player.alive ? 'HP' : (player.downed ? 'DOWN' : 'DEAD'), 10, 10);
     const health = Math.max(0, player.health) / 100;
     context.fillStyle = '#26332a';
     context.fillRect(76, 12, 168, 24);
     context.fillStyle = health > 0.35 ? '#6ee068' : '#ff5a4a';
     context.fillRect(76, 12, 168 * health, 24);
     context.fillStyle = '#cfe8c4';
-    context.fillText(`K ${player.kills}  D ${player.deaths}  #${rank}`, 10, 50);
+    context.fillText(line, 10, 50);
     context.font = `bold 22px ${FONT}`;
     context.fillStyle = '#f2c230';
     context.fillText(feed, 10, 92);
