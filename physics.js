@@ -150,10 +150,11 @@ export class PhysicsWorld {
     if (index >= 0) this.colliders.splice(index, 1);
   }
 
-  overlap(point, radius, normal) {
+  overlap(point, radius, normal, passGhosts = false) {
     let deepest = 0;
     this.touched = null;
     for (const collider of this.colliders) {
+      if (passGhosts && collider.ghost) continue;
       const limit = collider.reach + radius;
       if (point.distanceToSquared(collider.center) > limit * limit) continue;
       const inside = collider.closestPoint(point, closest);
@@ -174,11 +175,11 @@ export class PhysicsWorld {
     return deepest;
   }
 
-  pushOut(point, radius) {
+  pushOut(point, radius, passGhosts = false) {
     const normal = new Vector3();
     let moved = false;
     for (let i = 0; i < 4; i++) {
-      const depth = this.overlap(point, radius, normal);
+      const depth = this.overlap(point, radius, normal, passGhosts);
       if (depth <= 0) break;
       point.addScaledVector(normal, depth + 1e-4);
       moved = true;
@@ -186,9 +187,9 @@ export class PhysicsWorld {
     return moved;
   }
 
-  sweep(start, move, radius, hit) {
+  sweep(start, move, radius, hit, passGhosts = false) {
     hit.position.copy(start);
-    this.pushOut(hit.position, radius);
+    this.pushOut(hit.position, radius, passGhosts);
     const origin = probe.copy(hit.position);
     const length = move.length();
     hit.hit = false;
@@ -198,17 +199,17 @@ export class PhysicsWorld {
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       free.copy(origin).addScaledVector(move, t);
-      if (this.overlap(free, radius, hit.normal) > 0) {
+      if (this.overlap(free, radius, hit.normal, passGhosts) > 0) {
         let low = freeT;
         let high = t;
         for (let j = 0; j < 10; j++) {
           const mid = (low + high) / 2;
           free.copy(origin).addScaledVector(move, mid);
-          if (this.overlap(free, radius, hit.normal) > 0) high = mid;
+          if (this.overlap(free, radius, hit.normal, passGhosts) > 0) high = mid;
           else low = mid;
         }
         free.copy(origin).addScaledVector(move, high);
-        this.overlap(free, radius, hit.normal);
+        this.overlap(free, radius, hit.normal, passGhosts);
         hit.surface = this.touched ? this.touched.surface : 'rock';
         hit.position.copy(origin).addScaledVector(move, low);
         hit.fraction = low;
@@ -227,6 +228,7 @@ export class PhysicsWorld {
     hit.hit = false;
     let best = limit;
     for (const collider of this.colliders) {
+      if (collider.ghost) continue;
       const t = collider.raycast(origin, direction, best, normal);
       if (t !== null && t < best) {
         best = t;

@@ -38,6 +38,7 @@ const GRAB_REACH = 2.5;
 const POKE_REACH = 1.4;
 const KEY_REACH = 2.2;
 const BOARD_REACH = 1.4;
+const KNOCK_TIME = 0.6;
 const TRIGGER_TOYS = ['rocket', 'purple rocket', 'paint gun', 'launcher'];
 const DESK_BODY = { drop: 0.76, radius: 0.3 };
 
@@ -181,6 +182,7 @@ let underwater = false;
 let backHeld = false;
 let rideHeld = false;
 let quitHeld = false;
+let knockTimer = 0;
 let lastHandsLocal = [null, null];
 let swingVelocities = null;
 const desk = new DeskControls(stage);
@@ -489,8 +491,13 @@ function play(dt, time, states, handsLocal, alive) {
   }
   if (events.respawn) spawnInMatch(handsLocal, events.respawn);
   if (events.revived) rifleAhead();
-  if (events.knock) locomotion.velocity.add(events.knock);
-  if (events.finished) leaveBoss();
+  if (events.knock) {
+    locomotion.velocity.add(events.knock);
+    knockTimer = KNOCK_TIME;
+  }
+  const finished = events.finished;
+  match.clearEvents();
+  if (finished) leaveBoss();
   avatar.root.visible = !match.active || match.player.alive;
   showAvatar(dt, states, poses, anchors);
   setUnderwater(locomotion.headUnderwater);
@@ -623,7 +630,8 @@ function stepPC(dt, time) {
   if (alive) {
     locomotion.toWorld(headLocal, headWorld);
     const grounded = world.raycast(headWorld, DOWN, headLocal.y + 0.08, wallProbe).hit;
-    desk.walk(locomotion.yaw, grounded && locomotion.thrust.lengthSq() === 0, locomotion.velocity);
+    knockTimer -= dt;
+    if (knockTimer <= 0) desk.walk(locomotion.yaw, grounded && locomotion.thrust.lengthSq() === 0, locomotion.velocity);
     locomotion.update(dt, headLocal, [null, null]);
     if (locomotion.rig.y < -20) placeAtSpawn([null, null]);
   }

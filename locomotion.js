@@ -107,13 +107,13 @@ export class Locomotion {
 
   slideCast(start, move, slip, target) {
     const world = this.world;
-    const first = world.sweep(start, move, settings.handRadius, this.hit);
+    const first = world.sweep(start, move, settings.handRadius, this.hit, true);
     if (!first.hit) return false;
     const remaining = this.travel.copy(start).add(move).sub(first.position);
     const grip = first.surface === 'ice' ? settings.iceSlide : slip;
     remaining.addScaledVector(first.normal, -remaining.dot(first.normal)).multiplyScalar(grip);
     const contact = target.copy(first.position);
-    world.sweep(contact, remaining, settings.handRadius, this.second);
+    world.sweep(contact, remaining, settings.handRadius, this.second, true);
     target.copy(this.second.position);
     return true;
   }

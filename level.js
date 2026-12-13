@@ -26,6 +26,7 @@ const palette = {
 };
 
 const ARENA = 32;
+const BARRIER_HEIGHT = 400;
 const SPAWNS = [
   [-14, -20], [18, -16], [-24, 22], [24, 16], [0, 26], [6, -16], [-29, 0], [29, -10], [14, 26], [-19, -18], [12, 4], [-4, 13],
 ];
@@ -182,6 +183,10 @@ export function buildLevel(scene, world) {
     box(offset, height / 2, half + thickness / 2, 9.6, height + 0.35, thickness + 0.1, shade);
     box(-half - thickness / 2, height / 2, offset, thickness + 0.05, height + 0.2, 9.6, shade);
     box(half + thickness / 2, height / 2, offset, thickness + 0.15, height - 0.25, 9.6, shade);
+  }
+  for (const [x, z, width, depth] of [[0, -half - 1, half * 2 + 4, 2], [0, half + 1, half * 2 + 4, 2], [-half - 1, 0, 2, half * 2 + 4], [half + 1, 0, 2, half * 2 + 4]]) {
+    const barrier = world.add(new BoxCollider(new Vector3(x, BARRIER_HEIGHT / 2, z), new Vector3(width, BARRIER_HEIGHT, depth), new Quaternion(), 'rock'));
+    barrier.ghost = true;
   }
 
   const leafMaterials = palette.leaves.map(lambert);

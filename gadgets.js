@@ -10,6 +10,7 @@ const FORWARD = new Vector3(0, 0, -1);
 const FUSE = 1.5;
 const BURN = 1.3;
 const FLIGHT = 2.6;
+const HEAVY_BLAST = 5;
 const ROCKET_RESPAWN = 4;
 const RIDE_TIME = 3;
 const RIDE_PUSH = 22;
@@ -78,7 +79,7 @@ export class Effects {
       const mesh = new Mesh(flashShape, new MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, depthWrite: false }));
       mesh.visible = false;
       scene.add(mesh);
-      this.flashes.push({ mesh, life: 0, size: 1 });
+      this.flashes.push({ mesh, life: 0, span: 0.25, size: 1 });
     }
     const splatShapes = [0, 1, 2].map((seed) => {
       const shape = new CircleGeometry(1, 14);
@@ -127,6 +128,8 @@ export class Effects {
   explosion(position) {
     const flash = this.flashes.find((candidate) => candidate.life <= 0) || this.flashes[0];
     flash.life = 0.25;
+    flash.span = 0.25;
+    flash.size = 1;
     flash.mesh.position.copy(position);
     flash.mesh.visible = true;
     for (let i = 0; i < 12; i++) {
@@ -134,6 +137,29 @@ export class Effects {
       this.smoke(position.clone().addScaledVector(drift, 0.15), drift, 0.12 + Math.random() * 0.08, 1.4 + Math.random() * 0.8, i % 3 ? 0x8f8f8a : 0x5d5b57);
     }
     this.spark(position, 24, 7);
+  }
+
+  bigExplosion(position) {
+    const flash = this.flashes.find((candidate) => candidate.life <= 0) || this.flashes[0];
+    flash.life = 0.55;
+    flash.span = 0.55;
+    flash.size = 4.5;
+    flash.mesh.position.copy(position);
+    flash.mesh.visible = true;
+    for (let i = 0; i < 3; i++) {
+      const angle = (i / 3) * Math.PI * 2;
+      this.explosion(position.clone().add(new Vector3(Math.cos(angle) * 1.1, 0.4 + i * 0.5, Math.sin(angle) * 1.1)));
+    }
+    for (let i = 0; i < 16; i++) {
+      const drift = new Vector3(Math.random() - 0.5, Math.random() * 0.8 + 0.3, Math.random() - 0.5).multiplyScalar(3);
+      this.smoke(position.clone().addScaledVector(drift, 0.3), drift, 0.35 + Math.random() * 0.25, 2.2 + Math.random(), i % 2 ? 0x4a4845 : 0x6e6b66);
+    }
+    for (let i = 0; i < 14; i++) {
+      const angle = (i / 14) * Math.PI * 2;
+      const out = new Vector3(Math.cos(angle), 0.08, Math.sin(angle));
+      this.smoke(position.clone().setY(Math.max(0.2, position.y - 0.8)).addScaledVector(out, 0.8), out.multiplyScalar(7), 0.25, 1.1, 0xb9a88a);
+    }
+    this.spark(position, 50, 14);
   }
 
   splat(point, normal, color, parent) {
@@ -194,8 +220,8 @@ export class Effects {
     for (const flash of this.flashes) {
       if (flash.life <= 0) continue;
       flash.life -= dt;
-      const age = 1 - flash.life / 0.25;
-      flash.mesh.scale.setScalar(0.15 + age * 1.1);
+      const age = 1 - flash.life / flash.span;
+      flash.mesh.scale.setScalar((0.15 + age * 1.1) * flash.size);
       flash.mesh.material.opacity = 0.9 * (1 - age);
       flash.mesh.visible = flash.life > 0;
     }
@@ -386,11 +412,16 @@ export function makeRocket(box) {
       const point = item.mesh.position.clone();
       this.stopHiss();
       model.flame.visible = false;
-      box.effects.explosion(point);
-      if (item.blastRadius > 3) box.effects.explosion(point.clone().add(new Vector3(0, 0.5, 0)));
-      if (item.blastRadius > 4) box.effects.explosion(point.clone().add(new Vector3(0, 1.2, 0)));
-      box.sound.boom(point);
-      box.blast(point, item.blastRadius ?? 2.6, 6, item.owner, item.blastDamage ?? 1);
+      const heavy = item.blastRadius >= HEAVY_BLAST;
+      if (heavy) {
+        box.effects.bigExplosion(point);
+        box.sound.bigBoom(point);
+      } else {
+        box.effects.explosion(point);
+        if (item.blastRadius > 3) box.effects.explosion(point.clone().add(new Vector3(0, 0.5, 0)));
+        box.sound.boom(point);
+      }
+      box.blast(point, item.blastRadius ?? 2.6, heavy ? 14 : 6, item.owner, item.blastDamage ?? 1);
       item.owner = null;
       box.hide(item);
       this.state = 'gone';

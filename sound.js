@@ -74,6 +74,7 @@ export class Sound {
   listen(position, forward, up) {
     if (!this.context) return;
     const { listener, currentTime } = this.context;
+    this.ear = position;
     if (listener.positionX) {
       listener.positionX.setValueAtTime(position.x, currentTime);
       listener.positionY.setValueAtTime(position.y, currentTime);
@@ -416,6 +417,18 @@ export class Sound {
     this.burst(time, out, { frequency: 5000, type: 'highpass', level: 0.8, decay: 0.05 });
     this.burst(time, out, { frequency: 500, type: 'lowpass', level: 3, decay: 0.7, rate: 0.35 });
     this.ring(time, out, 60, 0.9, 0.5, 'sine', 0.4);
+  }
+
+  bigBoom(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    const near = this.ear ? 1 / (1 + this.ear.distanceTo(position) / 14) : 0.5;
+    this.burst(time, out, { frequency: 6000, type: 'highpass', level: 1.4, decay: 0.09 });
+    this.burst(time, out, { frequency: 320, type: 'lowpass', level: 6, decay: 1.6, rate: 0.25 });
+    this.burst(time, this.master, { frequency: 110, type: 'lowpass', level: 5 * near, decay: 1.3, rate: 0.2 });
+    this.ring(time, this.master, 46, 1.8 * near, 1.5, 'sine', 0.45);
+    this.ring(time, out, 95, 1.1, 0.9, 'triangle', 0.35);
   }
 
   paintShot(position) {

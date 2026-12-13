@@ -15,6 +15,7 @@ const AUTO_REVIVE = 10;
 const REVIVE_REACH = 1.5;
 const ALLIES = 5;
 const RESULT_TIME = 6;
+const HEAVY = 1.5;
 const BOTS = [
   { name: 'RUST', color: 0xc0472e },
   { name: 'BOLT', color: 0x2f6fd0 },
@@ -174,6 +175,15 @@ export class Deathmatch {
       scene.add(mesh);
       return { mesh, timer: 0 };
     });
+  }
+
+  clearEvents() {
+    this.events.died = false;
+    this.events.respawn = null;
+    this.events.hurt = false;
+    this.events.revived = false;
+    this.events.knock = null;
+    this.events.finished = false;
   }
 
   get bossMode() {
@@ -341,7 +351,7 @@ export class Deathmatch {
       const push = distance > 1e-3 ? offset.divideScalar(distance) : new Vector3(1, 0, 0);
       const knock = push.multiplyScalar(7 * falloff).setY(4.5 * falloff);
       if (actor === this.player) {
-        this.events.knock = knock;
+        this.knock(knock);
         this.damage(actor, 40 * falloff + 5, boss, null);
       } else {
         actor.velocity.add(knock);
@@ -350,6 +360,11 @@ export class Deathmatch {
         this.damage(actor, 55 * falloff + 5, boss, null, 'legs');
       }
     }
+  }
+
+  knock(push) {
+    if (this.events.knock) this.events.knock.add(push);
+    else this.events.knock = push.clone();
   }
 
   scrap(center, colors, count, size) {
@@ -721,10 +736,14 @@ export class Deathmatch {
       if (actor !== this.player) {
         const push = actor.position.clone().sub(center).setY(0);
         if (push.lengthSq() > 1e-6) push.normalize();
-        actor.velocity.addScaledVector(push, 6 * falloff);
-        actor.velocity.y += 4 * falloff;
+        actor.velocity.addScaledVector(push, 6 * falloff * strength);
+        actor.velocity.y += 4 * falloff * strength;
         actor.leaping = true;
         actor.grounded = false;
+      } else if (strength >= HEAVY) {
+        const push = actor.position.clone().sub(center).setY(0);
+        if (push.lengthSq() > 1e-6) push.normalize();
+        this.knock(push.multiplyScalar(15 * falloff).setY(8 * falloff));
       }
       const scale = source.isBoss ? (actor === this.player ? 0.6 : 0.45) : 1;
       this.damage(actor, (actor === this.player ? 60 : 95) * falloff * scale * strength, source, null, 'torso');
@@ -899,12 +918,6 @@ export class Deathmatch {
   }
 
   update(dt, head, hands = []) {
-    this.events.died = false;
-    this.events.respawn = null;
-    this.events.hurt = false;
-    this.events.revived = false;
-    this.events.knock = null;
-    this.events.finished = false;
     if (!this.active) return this.events;
     this.time += dt;
     const { player } = this;
