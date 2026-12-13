@@ -228,6 +228,15 @@ export class Archery {
     }
   }
 
+  clearNear(center, radius) {
+    for (let i = this.stuck.length - 1; i >= 0; i--) {
+      const { mesh } = this.stuck[i];
+      if (mesh.parent !== this.scene || mesh.position.distanceTo(center) > radius) continue;
+      this.scene.remove(mesh);
+      this.stuck.splice(i, 1);
+    }
+  }
+
   clearFrom(group) {
     for (let i = this.stuck.length - 1; i >= 0; i--) {
       if (this.stuck[i].mesh.parent !== group) continue;

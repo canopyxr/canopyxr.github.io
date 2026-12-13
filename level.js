@@ -42,6 +42,7 @@ const RANGE = { line: -17.5, x: 1, width: 9 };
 const TARGETS = [[-2.6, -27, 1.1], [-0.6, -27.5, 1.6], [1.4, -27, 1.2], [3.4, -27.5, 1.7], [-1.6, -30, 2.1], [2.6, -30, 2.0]];
 const BOW_STAND = { x: -6.5, z: -0.2 };
 const LAUNCHER_CRATE = { x: -3.7, z: -0.4 };
+const CRATES = [[22.5, 0.5, 21.5, 0], [23.6, 0.5, 21.5, 0], [23.05, 1.5, 21.5, 0.12], [27.5, 0.5, 22.5, 0], [27.5, 1.5, 22.5, 0.25], [21.5, 0.5, 26, 0.4]];
 const HEALTH_PACKS = [[6, -4], [-12, -8.5], [16, 20], [-8, 22]];
 const VINES = [
   { anchor: new Vector3(8, 8.4, 7), length: 7.1 },
@@ -129,13 +130,7 @@ export function buildLevel(scene, world) {
     box(29, 0.4, -29.5, 1.5, 0.8, 1.5, palette.rockDark);
     shadow(26.5, -26, 2.6, 0.22);
 
-    const crate = 0xa8743f;
-    box(22.5, 0.5, 21.5, 1, 1, 1, crate, undefined, 'wood');
-    box(23.6, 0.5, 21.5, 1, 1, 1, crate, undefined, 'wood');
-    box(23.05, 1.5, 21.5, 1, 1, 1, crate, new Euler(0, 0.12, 0), 'wood');
-    box(27.5, 0.5, 22.5, 1, 1, 1, crate, undefined, 'wood');
-    box(27.5, 1.5, 22.5, 1, 1, 1, crate, new Euler(0, 0.25, 0), 'wood');
-    box(21.5, 0.5, 26, 1, 1, 1, crate, new Euler(0, 0.4, 0), 'wood');
+    for (const [x, , z] of CRATES) footprints.push([x, z, 0.8]);
     box(26, 1.2, 28, 6, 2.4, 2.4, 0x3f6f8c, undefined, 'metal');
     for (let i = 0; i < 9; i++) box(23.4 + i * 0.65, 1.2, 26.79, 0.08, 2.2, 0.02, 0x345c74, undefined, 'metal');
     shadow(25, 25, 4, 0.18);
@@ -377,6 +372,9 @@ export function buildLevel(scene, world) {
   box(LANE.x - LANE.length / 2 - 0.2, 0.3, LANE.z, 0.2, 0.6, LANE.width + 0.3, palette.wood);
   box(LANE.x + LANE.length / 2 - 0.3, 0.17, LANE.z - 0.95, 0.4, 0.34, 0.4, palette.wood);
   box(LANE.x + LANE.length / 2 + 0.1, 0.4, LANE.z + 0.95, 0.12, 0.8, 0.12, palette.rockDark);
+  const laneBoardX = LANE.x - LANE.length / 2 - 0.7;
+  for (const side of [-1, 1]) post(laneBoardX, LANE.z + side * 0.8, 0.05, 0, 1.0, palette.rockDark);
+  box(laneBoardX, 1.35, LANE.z, 0.06, 0.7, 1.8, palette.rockDark);
   const pins = [];
   for (let row = 0; row < 4; row++) {
     for (let spot = 0; spot <= row; spot++) {
@@ -444,6 +442,8 @@ export function buildLevel(scene, world) {
       pins,
       ball: new Vector3(LANE.x + LANE.length / 2 - 0.3, 0.34, LANE.z - 0.95),
       button: new Vector3(LANE.x + LANE.length / 2 + 0.1, 0.8, LANE.z + 0.95),
+      board: new Vector3(laneBoardX + 0.031, 1.35, LANE.z),
+      foul: LANE.x + LANE.length / 2 - 1.5,
     },
     hoop: {
       rim: rimCenter, radius: 0.2, board: new Vector3(boardX, HOOP.rim + 0.17, HOOP.z), balls: [new Vector3(8.2, 0.12, 7.4), new Vector3(8.7, 0.12, 7.0)],
@@ -457,6 +457,7 @@ export function buildLevel(scene, world) {
     launcher: new Vector3(LAUNCHER_CRATE.x - 0.1, 0.4 + 0.056, LAUNCHER_CRATE.z),
     bowStand: new Vector3(BOW_STAND.x + 0.064, 0.06 + 0.55, BOW_STAND.z),
     knives: new Vector3(TABLE.x + 0.92, TABLE.top, TABLE.z - 0.15),
+    crates: CRATES.map(([x, y, z, yaw]) => ({ position: new Vector3(x, y, z), yaw })),
     healthPacks: HEALTH_PACKS.map(([x, z]) => new Vector3(x, 0, z)),
   };
   const spawns = SPAWNS.map(([x, z]) => new Vector3(x, 0, z));

@@ -25,8 +25,8 @@ const CHEST_REACH = 0.12;
 const PIN_REACH = 0.09;
 const SPARE_GRENADES = 4;
 
-const solid = new CANNON.Material('solid');
-const bouncy = new CANNON.Material('bouncy');
+export const solid = new CANNON.Material('solid');
+export const bouncy = new CANNON.Material('bouncy');
 
 function lambert(color) {
   return new MeshLambertMaterial({ color, flatShading: true });
@@ -111,6 +111,7 @@ export class ToyBox {
     this.hooks = { strike: null, blast: null, paint: null, target: null, pierce: null, basket: null };
     this.thrust = new Vector3();
     this.pouchOpen = false;
+    this.gearOpen = true;
     this.discarded = [];
     this.accumulator = 0;
     this.time = 0;
@@ -120,17 +121,25 @@ export class ToyBox {
   }
 
   mirror(world) {
-    for (const collider of world.colliders) {
-      const body = new CANNON.Body({ mass: 0, material: solid });
-      if (collider instanceof BoxCollider) {
-        body.addShape(new CANNON.Box(toVec(collider.half)));
-        body.quaternion.set(collider.rotation.x, collider.rotation.y, collider.rotation.z, collider.rotation.w);
-      } else {
-        body.addShape(new CANNON.Cylinder(collider.radius, collider.radius, collider.top - collider.bottom, 12));
-      }
-      body.position.copy(toVec(collider.center));
-      this.physics.addBody(body);
+    for (const collider of world.colliders) this.addStatic(collider);
+  }
+
+  addStatic(collider) {
+    const body = new CANNON.Body({ mass: 0, material: solid });
+    if (collider instanceof BoxCollider) {
+      body.addShape(new CANNON.Box(toVec(collider.half)));
+      body.quaternion.set(collider.rotation.x, collider.rotation.y, collider.rotation.z, collider.rotation.w);
+    } else {
+      body.addShape(new CANNON.Cylinder(collider.radius, collider.radius, collider.top - collider.bottom, 12));
     }
+    body.position.copy(toVec(collider.center));
+    this.physics.addBody(body);
+    return body;
+  }
+
+  removeStatic(body) {
+    this.physics.removeBody(body);
+    for (const item of this.items) if (!item.docked && item.heldBy === -1) item.body.wakeUp();
   }
 
   addRim({ rim, radius }) {
@@ -191,7 +200,7 @@ export class ToyBox {
 
   knock(item, event) {
     const speed = Math.abs(event.contact.getImpactVelocityAlongNormal());
-    item.behavior?.collide?.(item, speed);
+    item.behavior?.collide?.(item, speed, event);
     if (speed < 1.2 || this.time - item.lastKnock < 0.08 || item.hidden) return;
     item.lastKnock = this.time;
     this.sound.toyHit(item.sound, item.mesh.position, Math.min(1, speed / 6));
@@ -423,11 +432,11 @@ export class ToyBox {
       return true;
     }
     const rockets = hand.pouches?.[0];
-    if (this.pouchOpen && bowSide !== 1 && rockets && hand.position.distanceTo(rockets) < POUCH_REACH) {
+    if (this.gearOpen && this.pouchOpen && bowSide !== 1 && rockets && hand.position.distanceTo(rockets) < POUCH_REACH) {
       this.drawRocket(side, hand);
       return true;
     }
-    if (hand.chest && hand.position.distanceTo(hand.chest) < CHEST_REACH) {
+    if (this.gearOpen && hand.chest && hand.position.distanceTo(hand.chest) < CHEST_REACH) {
       this.spare('grenade', SPARE_GRENADES, makeGrenade, side, hand);
       this.sound.mechanism(side, 'magOut');
       return true;
@@ -643,11 +652,12 @@ export class ToyBox {
     this.hooks.blast?.(center, radius, owner);
   }
 
-  launchRocket(position, direction, speed) {
+  launchRocket(position, direction, speed, owner = null, boost = 2.5) {
     const turn = new Quaternion().setFromUnitVectors(Y_AXIS, direction);
     const item = this.add({ ...makeRocket(this), position, quaternion: turn, tag: 'spare' });
     item.temporary = true;
-    item.boost = 2.5;
+    item.boost = boost;
+    item.owner = owner;
     item.body.wakeUp();
     item.body.velocity.set(direction.x * speed, direction.y * speed, direction.z * speed);
     item.behavior.launch(item);

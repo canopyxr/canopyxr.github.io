@@ -30,7 +30,7 @@ function writeBest(key, value) {
   return true;
 }
 
-class Scoreboard {
+export class Scoreboard {
   constructor(width, height) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = 512;
@@ -128,8 +128,8 @@ export class ShootingRange {
   }
 
   drawIdle() {
-    if (this.finished) this.board.show(this.newBest ? 'NEW BEST' : 'FINAL SCORE', String(this.score), `BEST ${this.best}  PRESS TO PLAY`, this.newBest);
-    else this.board.show('SHOOTING RANGE', 'READY', `BEST ${this.best}  PRESS TO PLAY`);
+    if (this.finished) this.board.show(this.newBest ? 'NEW BEST' : 'FINAL SCORE', String(this.score), `BEST ${this.best}`, this.newBest);
+    else this.board.show('SHOOTING RANGE', 'READY', `BEST ${this.best}`);
   }
 
   start() {
@@ -269,5 +269,210 @@ export class HoopChallenge {
     }
     this.sound.buzzer();
     this.drawIdle();
+  }
+}
+
+const FRAMES = 10;
+
+function frameMarks(rolls) {
+  const marks = [];
+  for (let frame = 0, index = 0; frame < FRAMES && index < rolls.length; frame++) {
+    const first = rolls[index];
+    if (frame < FRAMES - 1) {
+      if (first === 10) {
+        marks.push(['X']);
+        index += 1;
+        continue;
+      }
+      const second = rolls[index + 1];
+      marks.push([first === 0 ? '-' : String(first), second === undefined ? '' : (first + second === 10 ? '/' : (second === 0 ? '-' : String(second)))]);
+      index += 2;
+      continue;
+    }
+    const last = rolls.slice(index);
+    marks.push(last.map((pins, roll) => {
+      if (pins === 10 && (roll === 0 || last[roll - 1] === 10 || (roll === 2 && last[0] + last[1] === 10))) return 'X';
+      if (roll > 0 && last[roll - 1] !== 10 && last[roll - 1] + pins === 10 && !(roll === 2 && last[0] + last[1] === 10 && last[0] !== 10)) return '/';
+      return pins === 0 ? '-' : String(pins);
+    }));
+    index = rolls.length;
+  }
+  return marks;
+}
+
+export function bowlingTotals(rolls) {
+  const totals = [];
+  let total = 0;
+  let index = 0;
+  for (let frame = 0; frame < FRAMES; frame++) {
+    const first = rolls[index];
+    if (first === undefined) break;
+    if (first === 10) {
+      if (rolls[index + 2] === undefined) break;
+      total += 10 + rolls[index + 1] + rolls[index + 2];
+      index += 1;
+    } else {
+      const second = rolls[index + 1];
+      if (second === undefined) break;
+      if (first + second === 10) {
+        if (rolls[index + 2] === undefined) break;
+        total += 10 + rolls[index + 2];
+      } else {
+        total += first + second;
+      }
+      index += 2;
+    }
+    totals.push(total);
+  }
+  return totals;
+}
+
+export class Bowling {
+  constructor(scene, toys, props, sound) {
+    this.toys = toys;
+    this.sound = sound;
+    this.foul = props.foul;
+    this.pins = toys.items.filter((item) => item.name === 'pin');
+    this.ball = toys.items.find((item) => item.name === 'bowling ball');
+    this.best = readBest('canopy-bowling-best');
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = 1024;
+    this.canvas.height = 400;
+    this.texture = new CanvasTexture(this.canvas);
+    this.texture.colorSpace = SRGBColorSpace;
+    const board = new Mesh(new PlaneGeometry(1.76, 0.68), new MeshBasicMaterial({ map: this.texture }));
+    board.position.copy(props.board);
+    board.rotation.y = Math.PI / 2;
+    scene.add(board);
+    this.newGame();
+  }
+
+  newGame() {
+    this.rolls = [];
+    this.frameRoll = 0;
+    this.state = 'ready';
+    this.timer = 0;
+    this.over = false;
+    this.resetPins();
+    this.toys.home(this.ball);
+    this.draw();
+  }
+
+  resetPins() {
+    for (const pin of this.pins) this.toys.home(pin);
+    this.standingBefore = this.pins.length;
+  }
+
+  standing() {
+    return this.pins.filter((pin) => {
+      if (pin.hidden) return false;
+      const up = new Vector3(0, 1, 0).applyQuaternion(pin.mesh.quaternion).y;
+      const moved = Math.hypot(pin.mesh.position.x - pin.home.position.x, pin.mesh.position.z - pin.home.position.z);
+      return up > 0.8 && moved < 0.12;
+    });
+  }
+
+  frameIndex() {
+    let index = 0;
+    let frame = 0;
+    while (frame < FRAMES - 1 && index < this.rolls.length) {
+      if (this.rolls[index] !== 10 && this.rolls[index + 1] === undefined) break;
+      index += this.rolls[index] === 10 ? 1 : 2;
+      frame += 1;
+    }
+    return { frame, start: index };
+  }
+
+  update(dt) {
+    if (this.over) return;
+    const { ball } = this;
+    const speed = ball.body.velocity.length();
+    if (this.state === 'ready') {
+      if (ball.heldBy === -1 && ball.mesh.position.x < this.foul && speed > 1) {
+        this.state = 'rolling';
+        this.timer = 0;
+      }
+      return;
+    }
+    this.timer += dt;
+    const settled = (this.timer > 3 && speed < 0.3) || this.timer > 7 || ball.mesh.position.y < -1;
+    if (!settled) return;
+    const up = this.standing();
+    const before = this.frameIndex();
+    const knocked = Math.max(0, this.standingBefore - up.length);
+    this.rolls.push(knocked);
+    this.sound.chime(knocked >= 5);
+    let fresh;
+    if (before.frame < FRAMES - 1) {
+      fresh = this.frameIndex().frame > before.frame;
+    } else {
+      const inFrame = this.rolls.slice(before.start);
+      if (inFrame.length === 3 || (inFrame.length === 2 && inFrame[0] + inFrame[1] < 10)) {
+        this.toys.home(this.ball);
+        this.finish();
+        return;
+      }
+      fresh = up.length === 0;
+    }
+    if (fresh) {
+      this.resetPins();
+    } else {
+      for (const pin of this.pins) if (!up.includes(pin) && !pin.hidden) this.toys.hide(pin);
+      this.standingBefore = up.length;
+    }
+    this.toys.home(this.ball);
+    this.state = 'ready';
+    this.draw();
+  }
+
+  finish() {
+    this.over = true;
+    const totals = bowlingTotals(this.rolls);
+    const score = totals[totals.length - 1] || 0;
+    if (score > this.best) {
+      this.best = score;
+      writeBest('canopy-bowling-best', score);
+    }
+    this.sound.buzzer();
+    this.draw();
+  }
+
+  draw() {
+    const context = this.canvas.getContext('2d');
+    const { width, height } = this.canvas;
+    context.fillStyle = '#0d140e';
+    context.fillRect(0, 0, width, height);
+    const marks = frameMarks(this.rolls);
+    const totals = bowlingTotals(this.rolls);
+    const cell = (width - 40) / FRAMES;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    for (let frame = 0; frame < FRAMES; frame++) {
+      const x = 20 + frame * cell;
+      context.strokeStyle = DIM;
+      context.lineWidth = 3;
+      context.strokeRect(x, 90, cell, 170);
+      context.fillStyle = DIM;
+      context.font = `bold 24px ${FONT}`;
+      context.fillText(String(frame + 1), x + cell / 2, 70);
+      context.fillStyle = INK;
+      context.font = `bold 34px ${FONT}`;
+      (marks[frame] || []).forEach((mark, roll, list) => {
+        context.fillText(mark, x + cell * ((roll + 1) / (list.length + 1)), 130);
+      });
+      if (totals[frame] !== undefined) {
+        context.font = `bold 40px ${FONT}`;
+        context.fillText(String(totals[frame]), x + cell / 2, 210);
+      }
+    }
+    const total = totals[totals.length - 1] || 0;
+    context.font = `bold 34px ${FONT}`;
+    context.fillStyle = this.over ? GOLD : INK;
+    context.textAlign = 'left';
+    context.fillText(this.over ? `FINAL ${total}` : `TOTAL ${total}`, 24, 330);
+    context.fillStyle = DIM;
+    context.textAlign = 'right';
+    context.fillText(`BEST ${this.best}`, width - 24, 330);
+    this.texture.needsUpdate = true;
   }
 }

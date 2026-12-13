@@ -151,6 +151,12 @@ export class Effects {
     if (parent) parent.attach(mesh);
   }
 
+  clearNear(center, radius) {
+    for (const mesh of this.splats) {
+      if (mesh.visible && mesh.parent === this.scene && mesh.position.distanceTo(center) < radius) mesh.visible = false;
+    }
+  }
+
   clearFrom(parent) {
     for (const mesh of this.splats) {
       if (mesh.parent !== parent) continue;

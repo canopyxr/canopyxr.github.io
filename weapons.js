@@ -381,6 +381,10 @@ export class Armory {
     }
   }
 
+  clearMarks(center, radius) {
+    for (const mark of this.holes) if (mark.visible && mark.position.distanceTo(center) < radius) mark.visible = false;
+  }
+
   releaseAll() {
     for (let side = 0; side < 2; side++) {
       if (this.held[side]) this.release(side);

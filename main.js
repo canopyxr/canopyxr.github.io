@@ -2,7 +2,7 @@ import {
   WebGLRenderer, Scene, PerspectiveCamera, Group, HemisphereLight, DirectionalLight, Color, Fog,
   Vector3, Quaternion,
 } from 'three';
-import { PhysicsWorld } from './physics.js';
+import { PhysicsWorld, makeHit } from './physics.js';
 import { Locomotion, settings } from './locomotion.js';
 import { Avatar, HIDDEN_IN_FIRST_PERSON, REST_CURL } from './avatar.js';
 import { buildLevel, SKY } from './level.js';
@@ -13,7 +13,9 @@ import { Vines } from './vines.js';
 import { Inputs } from './input.js';
 import { Deathmatch } from './match.js';
 import { ToyBox } from './toys.js';
-import { ShootingRange, HoopChallenge } from './games.js';
+import { ShootingRange, HoopChallenge, Bowling } from './games.js';
+import { Crates } from './crates.js';
+import { Dodgeball } from './dodge.js';
 
 const UP = new Vector3(0, 1, 0);
 const SNAP_TURN = Math.PI / 4;
@@ -66,6 +68,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
     settings.maxJumpSpeed = speedLimit(look.speed);
   },
   onToggleMatch: () => toggleMatch(),
+  onDodgeball: () => enterDodge(),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -74,11 +77,23 @@ toys.hooks.strike = (item, speed) => match.hitByToy(item, speed);
 toys.hooks.paint = (origin, direction, limit) => match.paintProbe(origin, direction, limit);
 toys.hooks.blast = (center, radius, owner) => {
   match.explode(center, radius, owner);
+  crates.blast(center, radius);
   if (headWorld.distanceTo(center) < radius + 1) {
     inputs.pulse(0, 0.8, 120);
     inputs.pulse(1, 0.8, 120);
   }
 };
+const crates = new Crates(scene, world, toys, sound, level.props.crates);
+crates.onSmash = (center) => {
+  armory.clearMarks(center, 0.9);
+  toys.effects.clearNear(center, 0.9);
+  toys.archery.clearNear(center, 1.2);
+};
+match.onWall = (hit, damage) => crates.hit(hit.collider, damage, hit.position);
+const bowling = new Bowling(scene, toys, level.props.lane, sound);
+toys.buttons[1].action = () => bowling.newGame();
+const dodge = new Dodgeball({ scene, world, toys, sound });
+const wallProbe = makeHit();
 const shootingRange = new ShootingRange(scene, level.props.range, sound);
 const hoop = new HoopChallenge(scene, level.props.hoop, sound);
 toys.addButton(level.props.range.button, () => shootingRange.start());
@@ -96,7 +111,11 @@ armory.hitScan = (origin, direction, range, damage) => {
   const target = shootingRange.hit(origin, direction, range);
   const struck = match.active ? match.shoot(origin, direction, match.player, damage, target ? target.distance : range) : null;
   if (struck) return struck;
-  if (!target) return null;
+  if (!target) {
+    const wall = world.raycast(origin, direction, range + 0.01, wallProbe);
+    if (wall.hit) crates.hit(wall.collider, damage, wall.position);
+    return null;
+  }
   shootingRange.register(target);
   return target.point;
 };
@@ -132,6 +151,8 @@ let menuHeld = false;
 let started = false;
 let previousTime = 0;
 let underwater = false;
+let backHeld = false;
+let lastHandsLocal = [null, null];
 
 function placeAtSpawn(handsLocal, spot = level.spawn, facing = level.spawnYaw) {
   const yaw = facing - avatar.facing(headTurn);
@@ -149,6 +170,19 @@ function toggleMatch() {
   armory.setDeathmatch(match.active);
   if (match.active) pistolAhead(headWorld, avatar.facing(headWorldTurn));
   computer.draw();
+}
+
+function enterDodge() {
+  if (match.active) toggleMatch();
+  armory.releaseAll();
+  toys.releaseAll();
+  dodge.start();
+}
+
+function leaveDodge() {
+  dodge.stop();
+  toys.releaseAll();
+  placeAtSpawn(lastHandsLocal);
 }
 
 function spawnInMatch(handsLocal, spot) {
@@ -240,6 +274,7 @@ function handleToys(dt, hands) {
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
   toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
+  toys.gearOpen = !dodge.active;
   const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
   for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
 
@@ -292,6 +327,7 @@ function stepVR(dt, frame, time) {
   headTurn.set(orientation.x, orientation.y, orientation.z, orientation.w);
   const states = inputs.read();
   const handsLocal = states.map((state) => (state ? state.local : null));
+  lastHandsLocal = handsLocal;
 
   if (!started) {
     placeAtSpawn(handsLocal);
@@ -319,8 +355,18 @@ function stepVR(dt, frame, time) {
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld) toggleMatch();
+  if (menu && !menuHeld && !dodge.active) toggleMatch();
   menuHeld = menu;
+  const back = Boolean(states[1]?.back);
+  if (back && !backHeld && dodge.active) leaveDodge();
+  backHeld = back;
+  const court = dodge.update(dt, headWorld);
+  if (court.teleport) {
+    placeAtSpawn(handsLocal, court.teleport.spot, court.teleport.facing);
+    court.teleport = null;
+  }
+  crates.update(dt, headWorld);
+  bowling.update(dt);
   const events = match.update(dt, headWorld, hands.map((hand) => hand && hand.position));
   shootingRange.update(dt);
   hoop.update(dt);

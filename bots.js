@@ -1,5 +1,5 @@
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3, Quaternion, Color,
+  Group, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3, Quaternion, Color,
 } from 'three';
 import { makeHit } from './physics.js';
 import { buildPistol } from './guns.js';
@@ -16,6 +16,7 @@ const joint = new MeshLambertMaterial({ color: 0x2c3034, flatShading: true });
 const plate = new MeshLambertMaterial({ color: 0xc3c8ca, flatShading: true });
 const glass = new MeshLambertMaterial({ color: 0x0d0f11 });
 const eyes = new MeshBasicMaterial({ color: 0xff2414 });
+const rocketRed = new MeshLambertMaterial({ color: 0xd23b2b, flatShading: true });
 
 function piece(parent, geometry, material, x, y, z) {
   const mesh = new Mesh(geometry, material);
@@ -48,6 +49,8 @@ const PARTS = {
   armR: { max: 30, center: new Vector3(0.14, -0.12, -0.15), radius: 0.075, share: 0.5, arm: true },
 };
 const SCORCHED = new Color(0x231f1c);
+const WAIST_DELAY = [10, 15];
+const WAIST_RELOAD = 3;
 const NOSE_FORWARD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
 function buildBody(color) {
@@ -105,11 +108,16 @@ function buildBody(color) {
     span(limb(arm, joint, 0.019), elbows[i], fists[i]);
     piece(arm, new BoxGeometry(0.04, 0.05, 0.055), materials[name], fists[i].x, fists[i].y, fists[i].z);
   });
+  const waistRocket = new Group();
+  waistRocket.position.set(-0.142, 0.55, 0.02);
+  piece(waistRocket, new CylinderGeometry(0.012, 0.012, 0.09, 8), plate, 0, 0, 0);
+  piece(waistRocket, new ConeGeometry(0.012, 0.035, 8), rocketRed, 0, 0.062, 0);
+  torso.add(waistRocket);
   const gun = buildPistol();
   gun.group.position.copy(fists[1]).add(new Vector3(-0.012, 0.01, -0.012));
   groups.armR.add(gun.group);
 
-  return { root, legs, aim, gun, groups, materials, fists };
+  return { root, legs, aim, gun, groups, materials, fists, waistRocket };
 }
 
 export class Bot {
@@ -237,6 +245,19 @@ export class Bot {
     this.rocket = null;
   }
 
+  fireWaistRocket(match, target) {
+    const from = this.point(0.95, new Vector3());
+    const direction = target.chest(new Vector3()).sub(from);
+    const distance = direction.length();
+    direction.divideScalar(distance);
+    direction.y += Math.min(0.2, distance * 0.01);
+    direction.normalize();
+    match.toys.launchRocket(from.addScaledVector(direction, 0.45), direction, 14, this, 1);
+    this.waistTimer = WAIST_DELAY[0] + Math.random() * (WAIST_DELAY[1] - WAIST_DELAY[0]);
+    this.waistReload = WAIST_RELOAD;
+    this.waistRocket.visible = false;
+  }
+
   locate() {
     this.root.updateMatrixWorld(true);
     for (const part of Object.values(this.parts)) {
@@ -287,6 +308,9 @@ export class Bot {
     this.alive = true;
     this.rocket = null;
     this.fetching = null;
+    this.waistTimer = WAIST_DELAY[0] + Math.random() * (WAIST_DELAY[1] - WAIST_DELAY[0]);
+    this.waistReload = 0;
+    this.waistRocket.visible = true;
     this.restore();
     this.route = null;
     this.goal = null;
@@ -549,6 +573,13 @@ export class Bot {
     this.muzzleTime -= dt;
     this.punchTimer -= dt;
     this.gun.burst.visible = this.muzzleTime > 0;
+    this.waistTimer -= dt;
+    this.waistReload -= dt;
+    this.waistRocket.visible = this.waistReload <= 0;
+    if (!this.rocket && target && this.waistTimer <= 0 && Math.abs(turn) < 0.25 && (this.parts.armL.attached || this.armed)) {
+      const distance = target.position.distanceTo(this.position);
+      if (distance > 5 && distance < 24) this.fireWaistRocket(match, target);
+    }
     if (this.rocket && target && Math.abs(turn) < 0.25) {
       const distance = target.position.distanceTo(this.position);
       if (distance > 4 && distance < 24) this.fireRocket(match, target);

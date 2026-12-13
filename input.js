@@ -30,6 +30,7 @@ function makeState() {
     trigger: 0,
     thumb: false,
     menu: false,
+    back: false,
     stickX: 0,
     curl: { ...REST_CURL },
     tracked: false,
@@ -80,6 +81,7 @@ export class Inputs {
     state.trigger = buttons[0]?.value ?? 0;
     state.thumb = Boolean(buttons[4]?.pressed || (side === 1 && buttons[5]?.pressed));
     state.menu = side === 0 && Boolean(buttons[5]?.pressed);
+    state.back = side === 1 && Boolean(buttons[5]?.pressed);
     state.stickX = source.gamepad?.axes[2] ?? 0;
     state.curl.thumb = Math.max(REST_CURL.thumb, amount(3, 0.45), amount(4, 0.45), amount(5, 0.45));
     state.curl.index = Math.max(REST_CURL.index, amount(0, 0.3));
@@ -109,6 +111,7 @@ export class Inputs {
     state.squeeze = (middle + ring) / 2;
     state.thumb = false;
     state.menu = false;
+    state.back = false;
     state.stickX = 0;
     state.curl.thumb = thumb;
     state.curl.index = index;

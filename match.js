@@ -317,7 +317,10 @@ export class Deathmatch {
     if (shooter !== this.player) {
       this.tracer(origin, end);
       this.sound.shotAt(origin);
-      if (!struck && wall.hit) this.armory.strike(wall, true);
+      if (!struck && wall.hit) {
+        this.armory.strike(wall, true);
+        this.onWall?.(wall, damage);
+      }
     }
     if (struck) {
       this.damage(struck, damage, shooter, end, struck === this.player ? null : struck.struckPart);

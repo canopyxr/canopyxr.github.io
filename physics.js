@@ -145,6 +145,11 @@ export class PhysicsWorld {
     return collider;
   }
 
+  remove(collider) {
+    const index = this.colliders.indexOf(collider);
+    if (index >= 0) this.colliders.splice(index, 1);
+  }
+
   overlap(point, radius, normal) {
     let deepest = 0;
     this.touched = null;
@@ -228,8 +233,10 @@ export class PhysicsWorld {
         hit.hit = true;
         hit.normal.copy(normal);
         hit.surface = collider.surface;
+        hit.collider = collider;
       }
     }
+    if (!hit.hit) hit.collider = null;
     hit.position.copy(origin).addScaledVector(direction, best);
     hit.fraction = best;
     return hit;
@@ -237,5 +244,5 @@ export class PhysicsWorld {
 }
 
 export function makeHit() {
-  return { hit: false, position: new Vector3(), normal: new Vector3(), fraction: 1, surface: 'rock' };
+  return { hit: false, position: new Vector3(), normal: new Vector3(), fraction: 1, surface: 'rock', collider: null };
 }
