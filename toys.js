@@ -16,6 +16,9 @@ const HOLD_OBJECT = { thumb: 0.75, index: 0.8, grip: 0.9 };
 const Z_TURN = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2);
 const Y_AXIS = new Vector3(0, 1, 0);
 const UPRIGHT = new Quaternion();
+const POUCH_REACH = 0.14;
+const SPARE_ROCKETS = 6;
+const SPARE_LIFETIME = 10;
 
 const solid = new CANNON.Material('solid');
 const bouncy = new CANNON.Material('bouncy');
@@ -101,6 +104,8 @@ export class ToyBox {
     this.paint = new PaintBalls(scene, this);
     this.hooks = { strike: null, blast: null, paint: null };
     this.thrust = new Vector3();
+    this.pouchOpen = false;
+    this.discarded = [];
     this.accumulator = 0;
     this.time = 0;
 
@@ -341,7 +346,32 @@ export class ToyBox {
     }
   }
 
+  drawRocket(side, hand) {
+    const spares = this.items.filter((item) => item.temporary && item.heldBy < 0 && item.behavior.state === 'idle');
+    if (spares.length >= SPARE_ROCKETS) this.discard(spares[0]);
+    const item = this.add({ ...makeRocket(this), position: hand.position.clone(), quaternion: hand.turn, tag: 'pouch' });
+    item.temporary = true;
+    item.body.wakeUp();
+    this.take(item, side);
+    this.sound.mechanism(side, 'magOut');
+  }
+
+  discard(item) {
+    if (item.heldBy >= 0) this.release(item.heldBy, false);
+    item.behavior?.reset?.(item);
+    this.physics.removeBody(item.body);
+    this.scene.remove(item.mesh);
+    this.effects.clearFrom(item.mesh);
+    item.mesh.traverse((part) => part.geometry?.dispose());
+    this.items.splice(this.items.indexOf(item), 1);
+    this.byBody.delete(item.body);
+  }
+
   grab(side, hand) {
+    if (this.pouchOpen && hand.pouch && hand.position.distanceTo(hand.pouch) < POUCH_REACH) {
+      this.drawRocket(side, hand);
+      return true;
+    }
     let best = null;
     let bestDistance = Infinity;
     for (const item of this.items) {
@@ -353,6 +383,11 @@ export class ToyBox {
       }
     }
     if (!best) return false;
+    this.take(best, side, hand);
+    return true;
+  }
+
+  take(best, side, hand = this.hands[side]) {
     if (best.hold === 'free') {
       const inverse = hand.turn.clone().invert();
       best.holdTurn.copy(inverse).multiply(best.mesh.quaternion);
@@ -369,7 +404,6 @@ export class ToyBox {
     this.held[side] = best;
     best.behavior?.grab?.(best, side);
     this.haptic(side, 0.3, 25);
-    return true;
   }
 
   trackHand(side, hand, dt) {
@@ -466,6 +500,11 @@ export class ToyBox {
     for (const item of this.items) {
       this.sync(item);
       if (item.heldBy >= 0 || item.hidden) continue;
+      if (item.temporary) {
+        item.idle = item.behavior.state === 'idle' ? item.idle + dt : 0;
+        if (item.idle > SPARE_LIFETIME || item.body.position.y < -10) this.discarded.push(item);
+        continue;
+      }
       if (item.body.position.y < -10) this.home(item);
       if (item.respawnAfter < Infinity) {
         const away = item.mesh.position.distanceTo(item.home.position) > 0.3;
@@ -479,6 +518,8 @@ export class ToyBox {
       }
     }
 
+    for (const item of this.discarded) this.discard(item);
+    this.discarded.length = 0;
     this.checkBasket();
     this.pressButtons(hands);
     this.paint.update(dt);

@@ -11,7 +11,6 @@ const FUSE = 1.5;
 const BURN = 1.3;
 const FLIGHT = 2.6;
 const ROCKET_RESPAWN = 4;
-const RIDE_FUSE = 10;
 const RIDE_TIME = 3;
 const RIDE_PUSH = 22;
 const RIDE_SCALE = 1.35;
@@ -231,6 +230,7 @@ function buildRocket(accent = 0xd23b2b, trim = 0xf1eee6) {
 export function makeRideRocket(box) {
   const model = buildRocket(0x7b3fc4, 0xe4dcf2);
   model.group.scale.setScalar(RIDE_SCALE);
+  model.fuse.visible = false;
   const tail = new Vector3(0, -0.15, 0);
   const behavior = {
     state: 'idle',
@@ -239,9 +239,6 @@ export function makeRideRocket(box) {
     reset() {
       this.state = 'idle';
       this.timer = 0;
-      model.fuse.visible = true;
-      model.fuse.scale.y = 1;
-      model.ember.visible = false;
       model.flame.visible = false;
       this.quiet();
     },
@@ -250,21 +247,13 @@ export function makeRideRocket(box) {
       this.hiss = null;
     },
     whileHeld(item, hand) {
-      if (this.state === 'idle' && hand.trigger > 0.6) {
-        this.state = 'lit';
-        this.timer = RIDE_FUSE;
-        model.ember.visible = true;
-        this.hiss = box.sound.loop('fuse', item.mesh.position);
-      }
+      if (this.state === 'idle' && hand.trigger > 0.6) this.ignite(item);
       return { turn: hand.turn, curl: { ...HOLD_TOOL, index: 0.6 + hand.trigger * 0.4 } };
     },
     ignite(item) {
       this.state = 'burning';
       this.timer = RIDE_TIME;
-      model.fuse.visible = false;
-      model.ember.visible = false;
       model.flame.visible = true;
-      this.quiet();
       this.hiss = box.sound.loop('thrust', item.mesh.position);
       item.body.wakeUp();
     },
@@ -283,20 +272,12 @@ export function makeRideRocket(box) {
     },
     update(item, dt) {
       if (this.state === 'idle') return;
+      this.timer -= dt;
       if (this.state === 'gone') {
-        this.timer -= dt;
         if (this.timer <= 0) box.home(item);
         return;
       }
       this.hiss?.move(item.mesh.position);
-      this.timer -= dt;
-      if (this.state === 'lit') {
-        model.fuse.scale.y = Math.max(0.05, this.timer / RIDE_FUSE);
-        model.ember.position.y = -0.132 - 0.03 * model.fuse.scale.y;
-        if (Math.random() < 0.4) box.effects.spark(worldOf(item.mesh, model.ember.position), 1, 0.8);
-        if (this.timer <= 0) this.ignite(item);
-        return;
-      }
       if (this.timer <= 0) {
         this.spoof(item);
         return;
@@ -391,7 +372,9 @@ export function makeRocket(box) {
       if (this.state === 'idle') return;
       if (this.state === 'gone') {
         this.timer -= dt;
-        if (this.timer <= 0) box.home(item);
+        if (this.timer > 0) return;
+        if (item.temporary) box.discarded.push(item);
+        else box.home(item);
         return;
       }
       this.hiss?.move(item.mesh.position);

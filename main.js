@@ -195,7 +195,7 @@ function showAvatar(dt, states, poses, anchors) {
     }
     shownCurls[side] = curl;
   }
-  avatar.showPouchAmmo(armory.heldKind());
+  avatar.showPouchAmmo(toys.pouchOpen ? 'rocket' : armory.heldKind());
   avatar.update(dt, headWorld, headWorldTurn, handShown, handWorldTurns, shownCurls);
   earForward.set(0, 0, -1).applyQuaternion(headWorldTurn);
   earUp.set(0, 1, 0).applyQuaternion(headWorldTurn);
@@ -206,6 +206,7 @@ function handleToys(dt, hands) {
   const armoryHands = hands.map((hand, side) => (toys.heldItem(side) || match.carried[side] ? null : hand));
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
+  toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
   const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
   for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
 

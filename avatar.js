@@ -1,5 +1,5 @@
 import {
-  Group, Object3D, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial,
+  Group, Object3D, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial,
   Vector3, Color, SRGBColorSpace,
 } from 'three';
 import { HATS, ANTENNAS, EYE_COLORS, buildEyes } from './cosmetics.js';
@@ -78,7 +78,7 @@ function buildTorso() {
   const pouch = new Group();
   pouch.position.set(-0.168, -0.47, 0.03);
   pouch.add(part(new BoxGeometry(0.04, 0.1, 0.09), joint));
-  const ammo = { pistol: new Group(), rifle: new Group(), shotgun: new Group() };
+  const ammo = { pistol: new Group(), rifle: new Group(), shotgun: new Group(), rocket: new Group() };
   for (const z of [-0.02, 0.02]) {
     ammo.pistol.add(part(new BoxGeometry(0.02, 0.03, 0.03), joint, 0, 0.058, z));
     ammo.rifle.add(part(new BoxGeometry(0.022, 0.05, 0.04), joint, 0, 0.066, z));
@@ -87,6 +87,10 @@ function buildTorso() {
     const hull = part(new CylinderGeometry(0.0095, 0.0095, 0.04, 10), shell, 0, 0.06, -0.03 + i * 0.02);
     hull.add(part(new CylinderGeometry(0.0099, 0.0099, 0.01, 10), brass, 0, -0.012, 0));
     ammo.shotgun.add(hull);
+  }
+  for (const z of [-0.02, 0.02]) {
+    ammo.rocket.add(part(new CylinderGeometry(0.009, 0.009, 0.05, 8), plate, 0, 0.07, z));
+    ammo.rocket.add(part(new ConeGeometry(0.009, 0.025, 8), shell, 0, 0.1075, z));
   }
   for (const group of Object.values(ammo)) {
     group.visible = false;
