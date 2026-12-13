@@ -66,7 +66,7 @@ export class DeskControls {
       this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch - event.movementY * LOOK_SPEED));
     });
     document.addEventListener('pointerlockerror', () => this.setFree(true));
-    document.addEventListener('mouseleave', () => {
+    document.documentElement.addEventListener('mouseleave', () => {
       this.outside = true;
       this.pointerX = 0.5;
     });

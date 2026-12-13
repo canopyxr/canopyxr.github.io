@@ -43,6 +43,7 @@ const TARGETS = [[-2.6, -27, 1.1], [-0.6, -27.5, 1.6], [1.4, -27, 1.2], [3.4, -2
 const BOW_STAND = { x: -6.5, z: -0.2 };
 const LAUNCHER_CRATE = { x: -3.7, z: -0.4 };
 const CRATES = [[22.5, 0.5, 21.5, 0], [23.6, 0.5, 21.5, 0], [23.05, 1.5, 21.5, 0.12], [27.5, 0.5, 22.5, 0], [27.5, 1.5, 22.5, 0.25], [21.5, 0.5, 26, 0.4]];
+const WHITEBOARD = { x: 0.5, z: -3.5, yaw: -0.07 };
 const HEALTH_PACKS = [[6, -4], [-12, -8.5], [16, 20], [-8, 22]];
 const VINES = [
   { anchor: new Vector3(8, 8.4, 7), length: 7.1 },
@@ -459,6 +460,7 @@ export function buildLevel(scene, world) {
     knives: new Vector3(TABLE.x + 0.92, TABLE.top, TABLE.z - 0.15),
     crates: CRATES.map(([x, y, z, yaw]) => ({ position: new Vector3(x, y, z), yaw })),
     healthPacks: HEALTH_PACKS.map(([x, z]) => new Vector3(x, 0, z)),
+    whiteboard: { position: new Vector3(WHITEBOARD.x, 0, WHITEBOARD.z), yaw: WHITEBOARD.yaw },
   };
   const spawns = SPAWNS.map(([x, z]) => new Vector3(x, 0, z));
   const parkour = {

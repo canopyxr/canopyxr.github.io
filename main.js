@@ -15,6 +15,7 @@ import { Deathmatch } from './match.js';
 import { ToyBox } from './toys.js';
 import { ShootingRange, HoopChallenge, Bowling } from './games.js';
 import { Crates } from './crates.js';
+import { Whiteboard } from './whiteboard.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
 import { DeskControls, POINT, FIST } from './pc.js';
@@ -36,8 +37,9 @@ const THROW_SPEED = 13;
 const GRAB_REACH = 2.5;
 const POKE_REACH = 1.4;
 const KEY_REACH = 2.2;
+const BOARD_REACH = 1.4;
 const TRIGGER_TOYS = ['rocket', 'purple rocket', 'paint gun', 'launcher'];
-const DESK_BODY = { drop: 1.2, radius: 0.3 };
+const DESK_BODY = { drop: 0.76, radius: 0.3 };
 
 const renderer = new WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -98,6 +100,7 @@ toys.hooks.blast = (center, radius, owner) => {
   }
 };
 const crates = new Crates(scene, world, toys, sound, level.props.crates);
+const whiteboard = new Whiteboard(scene, world, toys, level.props.whiteboard);
 crates.onSmash = (center) => {
   armory.clearMarks(center, 0.9);
   toys.effects.clearNear(center, 0.9);
@@ -501,6 +504,13 @@ function leftClick(forward, gun, toy) {
   desk.startJab(toLocal(near ? point.addScaledVector(forward, -0.03) : point), near ? POINT : FIST);
 }
 
+function reachBoard(forward, toy) {
+  const contact = whiteboard.hit(headWorld, forward, BOARD_REACH);
+  if (!contact) return;
+  const tip = toy.behavior.tip.clone().applyQuaternion(toy.holdTurn).add(toy.holdOffset).applyQuaternion(headWorldTurn);
+  desk.reach(toLocal(contact.point.addScaledVector(contact.normal, -0.004).sub(tip)));
+}
+
 function deskActions() {
   const forward = new Vector3(0, 0, -1).applyQuaternion(headWorldTurn);
   const clicks = desk.takeClicks();
@@ -527,6 +537,7 @@ function deskActions() {
     toys.throwGrenade(from, forward.clone().multiplyScalar(12).add(new Vector3(0, 2.5, 0)));
   }
   for (let i = 0; i < clicks.left; i++) leftClick(forward, gun, toy);
+  if (desk.leftDown && toy?.tag === 'board') reachBoard(forward, toy);
   return Boolean(gun || (toy && TRIGGER_TOYS.includes(toy.name)));
 }
 
