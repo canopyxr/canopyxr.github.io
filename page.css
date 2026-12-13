@@ -1,0 +1,12 @@
+:root{--bar:#1f2a17;--ink:#f3efe2;--muted:#b9c2a6;--accent:#f2c230}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bar);color:var(--ink);font:500 17px/1.6 Barlow,system-ui,sans-serif}
+header{border-bottom:4px solid var(--accent);padding:20px 24px}
+header a{font:400 30px/1.05 "Bowlby One",Impact,sans-serif;color:var(--ink);text-decoration:none}
+main{max-width:720px;margin:0 auto;padding:32px 24px 56px}
+h1{font:400 40px/1.1 "Bowlby One",Impact,sans-serif;margin:0 0 6px}
+h2{font-weight:600;font-size:21px;margin:32px 0 8px}
+p,li{color:var(--ink)}
+.date{color:var(--muted);margin:0 0 24px}
+a{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}

@@ -1,0 +1,403 @@
+import {
+  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3,
+} from 'three';
+import { makeHit } from './physics.js';
+import { buildPistol } from './guns.js';
+
+const GRAVITY = 9.8;
+const RADIUS = 0.28;
+const CENTER = 0.3;
+const SPEED = 2.4;
+const BOUNCE = 8.5;
+const CLIP = 12;
+const UP = new Vector3(0, 1, 0);
+
+const joint = new MeshLambertMaterial({ color: 0x2c3034, flatShading: true });
+const plate = new MeshLambertMaterial({ color: 0xc3c8ca, flatShading: true });
+const glass = new MeshLambertMaterial({ color: 0x0d0f11 });
+const eyes = new MeshBasicMaterial({ color: 0xff2414 });
+
+const HITBOXES = [
+  { height: 1.025, radius: 0.12 },
+  { height: 0.72, radius: 0.19 },
+  { height: 0.3, radius: 0.17 },
+];
+
+function piece(parent, geometry, material, x, y, z) {
+  const mesh = new Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+function limb(parent, material, radius) {
+  const geometry = new CylinderGeometry(radius, radius, 1, 6);
+  geometry.translate(0, 0.5, 0);
+  const mesh = new Mesh(geometry, material);
+  parent.add(mesh);
+  return mesh;
+}
+
+function span(mesh, from, to) {
+  const direction = to.clone().sub(from);
+  const length = direction.length();
+  mesh.position.copy(from);
+  mesh.scale.set(1, length, 1);
+  mesh.quaternion.setFromUnitVectors(UP, direction.divideScalar(length));
+}
+
+function buildBody(color) {
+  const shell = new MeshLambertMaterial({ color, flatShading: true });
+  const root = new Group();
+
+  piece(root, new BoxGeometry(0.2, 0.08, 0.12), joint, 0, 0.53, 0);
+  piece(root, new BoxGeometry(0.26, 0.32, 0.15), shell, 0, 0.72, 0);
+  piece(root, new BoxGeometry(0.17, 0.16, 0.02), plate, 0, 0.73, -0.085);
+  piece(root, new CylinderGeometry(0.04, 0.045, 0.06, 8), joint, 0, 0.91, 0);
+  piece(root, new BoxGeometry(0.18, 0.17, 0.18), shell, 0, 1.025, 0);
+  piece(root, new BoxGeometry(0.14, 0.05, 0.02), glass, 0, 1.04, -0.095);
+  for (const side of [-1, 1]) piece(root, new BoxGeometry(0.036, 0.018, 0.01), eyes, side * 0.035, 1.04, -0.104);
+  piece(root, new BoxGeometry(0.19, 0.016, 0.19), plate, 0, 1.118, 0);
+  piece(root, new CylinderGeometry(0.004, 0.004, 0.09, 5), joint, 0.045, 1.17, 0.03);
+  piece(root, new SphereGeometry(0.012, 8, 6), eyes, 0.045, 1.22, 0.03);
+
+  const legs = [-1, 1].map((side) => {
+    const thigh = new Group();
+    thigh.position.set(side * 0.07, 0.5, 0);
+    piece(thigh, new BoxGeometry(0.07, 0.26, 0.08), shell, 0, -0.13, 0);
+    const knee = new Group();
+    knee.position.y = -0.26;
+    piece(knee, new BoxGeometry(0.06, 0.22, 0.07), joint, 0, -0.11, 0);
+    piece(knee, new BoxGeometry(0.08, 0.04, 0.14), shell, 0, -0.2, -0.03);
+    thigh.add(knee);
+    root.add(thigh);
+    return { thigh, knee };
+  });
+
+  const aim = new Group();
+  aim.position.set(0, 0.86, 0);
+  root.add(aim);
+  const shoulders = [new Vector3(-0.16, 0, 0.02), new Vector3(0.16, 0, 0.02)];
+  const elbows = [new Vector3(-0.12, -0.15, -0.14), new Vector3(0.15, -0.12, -0.14)];
+  const hands = [new Vector3(0.0, -0.13, -0.29), new Vector3(0.06, -0.1, -0.32)];
+  for (let i = 0; i < 2; i++) {
+    piece(aim, new SphereGeometry(0.035, 8, 6), joint, shoulders[i].x, shoulders[i].y, shoulders[i].z);
+    span(limb(aim, shell, 0.022), shoulders[i], elbows[i]);
+    piece(aim, new SphereGeometry(0.026, 8, 6), joint, elbows[i].x, elbows[i].y, elbows[i].z);
+    span(limb(aim, joint, 0.019), elbows[i], hands[i]);
+    piece(aim, new BoxGeometry(0.04, 0.05, 0.055), shell, hands[i].x, hands[i].y, hands[i].z);
+  }
+  const gun = buildPistol();
+  gun.group.position.copy(hands[1]).add(new Vector3(-0.012, 0.01, -0.012));
+  aim.add(gun.group);
+
+  return { root, shell, legs, aim, gun };
+}
+
+export class Bot {
+  constructor(scene, name, color) {
+    this.name = name;
+    this.color = color;
+    Object.assign(this, buildBody(color));
+    this.root.visible = false;
+    scene.add(this.root);
+    this.position = this.root.position;
+    this.velocity = new Vector3();
+    this.yaw = 0;
+    this.pitch = 0;
+    this.health = 100;
+    this.alive = false;
+    this.kills = 0;
+    this.deaths = 0;
+    this.grounded = false;
+    this.leaping = false;
+    this.target = null;
+    this.visible = false;
+    this.thinkTimer = 0;
+    this.fireTimer = 1;
+    this.clip = CLIP;
+    this.reloadTimer = 0;
+    this.strafe = 1;
+    this.strafeTimer = 0;
+    this.goal = null;
+    this.route = null;
+    this.stuckTimer = 0;
+    this.lastSpot = new Vector3();
+    this.walkPhase = 0;
+    this.flash = 0;
+    this.respawnTimer = 0;
+    this.muzzleTime = 0;
+    this.hit = makeHit();
+    this.second = makeHit();
+    this.desired = new Vector3();
+  }
+
+  spawn(point) {
+    this.position.copy(point);
+    this.velocity.set(0, 0, 0);
+    this.health = 100;
+    this.alive = true;
+    this.route = null;
+    this.goal = null;
+    this.target = null;
+    this.clip = CLIP;
+    this.reloadTimer = 0;
+    this.fireTimer = 0.8 + Math.random();
+    this.leaping = false;
+    this.root.visible = true;
+    this.lastSpot.copy(point);
+  }
+
+  point(height, target) {
+    return target.copy(this.position).addScaledVector(UP, height);
+  }
+
+  head(target) {
+    return this.point(1.025, target);
+  }
+
+  chest(target) {
+    return this.point(0.72, target);
+  }
+
+  rayHit(origin, direction, limit) {
+    let best = null;
+    const offset = new Vector3();
+    for (const { height, radius } of HITBOXES) {
+      offset.copy(origin).sub(this.position);
+      offset.y -= height;
+      const along = offset.dot(direction);
+      const gap = offset.lengthSq() - radius * radius;
+      const disc = along * along - gap;
+      if (disc < 0) continue;
+      const t = -along - Math.sqrt(disc);
+      if (t >= 0 && t <= limit && (best === null || t < best)) best = t;
+    }
+    return best;
+  }
+
+  jumpTo(point) {
+    const delta = point.clone().sub(this.position);
+    const flat = Math.hypot(delta.x, delta.z);
+    const time = Math.min(1.2, Math.max(0.5, flat / 3.6 + 0.3));
+    this.velocity.set(delta.x / time, (delta.y + 0.5 * GRAVITY * time * time) / time, delta.z / time);
+    this.leaping = true;
+    this.grounded = false;
+    this.yaw = Math.atan2(-delta.x, -delta.z);
+  }
+
+  contact(cast) {
+    const into = this.velocity.dot(cast.normal);
+    if (into < 0) this.velocity.addScaledVector(cast.normal, -into);
+    if (cast.normal.y > 0.6) {
+      this.grounded = true;
+      this.leaping = false;
+      if (cast.surface === 'bounce') {
+        this.velocity.y = BOUNCE;
+        this.grounded = false;
+        this.leaping = true;
+      }
+    }
+  }
+
+  move(dt, world) {
+    const { velocity } = this;
+    if (this.grounded && !this.leaping) {
+      const blend = Math.min(1, dt * 10);
+      velocity.x += (this.desired.x * SPEED - velocity.x) * blend;
+      velocity.z += (this.desired.z * SPEED - velocity.z) * blend;
+    }
+    velocity.y -= GRAVITY * dt;
+    const start = this.position.clone();
+    start.y += CENTER;
+    const step = velocity.clone().multiplyScalar(dt);
+    this.grounded = false;
+    const cast = world.sweep(start, step, RADIUS, this.hit);
+    const end = cast.position.clone();
+    if (cast.hit) {
+      this.contact(cast);
+      const rest = start.add(step).sub(end);
+      rest.addScaledVector(cast.normal, -rest.dot(cast.normal));
+      const again = world.sweep(end, rest, RADIUS, this.second);
+      end.copy(again.position);
+      if (again.hit) this.contact(again);
+    }
+    this.position.copy(end);
+    this.position.y -= CENTER;
+  }
+
+  steer(toward) {
+    this.desired.set(toward.x - this.position.x, 0, toward.z - this.position.z);
+    const distance = this.desired.length();
+    if (distance > 1e-3) this.desired.divideScalar(distance);
+    return distance;
+  }
+
+  update(dt, match) {
+    if (!this.alive) return;
+    const { world } = match;
+    this.thinkTimer -= dt;
+    if (this.thinkTimer <= 0) {
+      this.thinkTimer = 0.25;
+      const choice = match.pickTarget(this);
+      this.target = choice.actor;
+      this.visible = choice.visible;
+      if (!this.route && this.grounded && Math.random() < 0.006 && this.position.distanceTo(match.parkour.stumps[0]) < 26) {
+        this.route = { stage: -1, perch: 0 };
+      }
+    }
+
+    this.desired.set(0, 0, 0);
+    if (this.route) this.followRoute(dt, match);
+    else if (this.target && this.visible) this.fight(dt);
+    else this.roam(match);
+
+    this.move(dt, world);
+    this.checkStuck(dt, match);
+    this.aimAndShoot(dt, match);
+    this.animate(dt);
+    if (this.position.y < -10) match.kill(this, null);
+  }
+
+  fight(dt) {
+    const to = this.target.position.clone().sub(this.position);
+    to.y = 0;
+    const distance = to.length();
+    to.divideScalar(Math.max(distance, 1e-3));
+    const approach = distance > 12 ? 1 : distance < 5 ? -1 : 0;
+    this.strafeTimer -= dt;
+    if (this.strafeTimer <= 0) {
+      this.strafe = Math.random() < 0.5 ? -1 : 1;
+      this.strafeTimer = 1.2 + Math.random() * 1.4;
+    }
+    this.desired.set(to.x * approach - to.z * this.strafe * 0.8, 0, to.z * approach + to.x * this.strafe * 0.8);
+    if (this.desired.lengthSq() > 1e-4) this.desired.normalize();
+  }
+
+  roam(match) {
+    if (!this.goal) {
+      const stumps = match.parkour.stumps;
+      if (Math.random() < 0.4 && this.position.distanceTo(stumps[0]) < 30) {
+        this.route = { stage: -1, perch: 0 };
+        return;
+      }
+      this.goal = match.randomSpot();
+    }
+    if (this.steer(this.goal) < 1.5) this.goal = null;
+  }
+
+  followRoute(dt, match) {
+    const { stumps, deck, exit } = match.parkour;
+    const route = this.route;
+    if (route.stage === -1) {
+      const first = stumps[0];
+      const away = this.position.clone().sub(first);
+      away.y = 0;
+      const base = first.clone().addScaledVector(away.normalize(), 1.3);
+      base.y = 0;
+      if (this.steer(base) < 0.5 && this.grounded) {
+        route.stage = 0;
+        this.jumpTo(stumps[0].clone().add(new Vector3(0, 0.02, 0)));
+      }
+      return;
+    }
+    if (route.stage > stumps.length) {
+      if (route.perch > 0) {
+        route.perch -= dt;
+        return;
+      }
+      this.steer(exit.clone().add(new Vector3(0, 0, 3)));
+      if (this.position.y < deck.y - 1.5) this.route = null;
+      return;
+    }
+    if (!this.grounded || this.leaping) return;
+    const landing = route.stage < stumps.length ? stumps[route.stage] : deck;
+    const close = Math.hypot(this.position.x - landing.x, this.position.z - landing.z) < 0.7 && Math.abs(this.position.y - landing.y) < 0.35;
+    if (!close) {
+      this.route = null;
+      return;
+    }
+    route.stage += 1;
+    if (route.stage < stumps.length) this.jumpTo(stumps[route.stage].clone().add(new Vector3(0, 0.02, 0)));
+    else if (route.stage === stumps.length) this.jumpTo(deck.clone().add(new Vector3(0, 0.02, 0)));
+    else route.perch = 10 + Math.random() * 8;
+  }
+
+  checkStuck(dt, match) {
+    this.stuckTimer += dt;
+    if (this.stuckTimer < 1.5) return;
+    this.stuckTimer = 0;
+    const moved = this.position.distanceTo(this.lastSpot);
+    this.lastSpot.copy(this.position);
+    const trying = this.desired.lengthSq() > 0.25 && !this.route;
+    if (!trying || moved > 0.4 || !this.grounded) return;
+    if (Math.random() < 0.6) {
+      this.jumpTo(this.position.clone().addScaledVector(this.desired, 1.2).add(new Vector3(0, 1.2, 0)));
+    } else {
+      this.goal = match.randomSpot();
+    }
+  }
+
+  aimAndShoot(dt, match) {
+    const target = this.visible ? this.target : null;
+    let wantYaw = this.yaw;
+    if (target) {
+      const to = target.position.clone().sub(this.position);
+      wantYaw = Math.atan2(-to.x, -to.z);
+      const chest = target.chest(new Vector3());
+      const eye = this.point(0.86, new Vector3());
+      const flat = Math.hypot(chest.x - eye.x, chest.z - eye.z);
+      this.pitch = Math.max(-0.8, Math.min(0.8, Math.atan2(chest.y - eye.y, flat)));
+    } else {
+      this.pitch *= 0.9;
+      if (this.desired.lengthSq() > 0.01 && !this.leaping) wantYaw = Math.atan2(-this.desired.x, -this.desired.z);
+    }
+    const turn = Math.atan2(Math.sin(wantYaw - this.yaw), Math.cos(wantYaw - this.yaw));
+    this.yaw += turn * Math.min(1, dt * 8);
+    this.root.rotation.y = this.yaw;
+    this.aim.rotation.x = this.pitch;
+
+    this.reloadTimer -= dt;
+    this.muzzleTime -= dt;
+    this.gun.burst.visible = this.muzzleTime > 0;
+    if (!target || Math.abs(turn) > 0.3 || this.reloadTimer > 0) return;
+    this.fireTimer -= dt;
+    if (this.fireTimer > 0) return;
+    const { interval, miss: spread } = match.skill;
+    this.fireTimer = interval[0] + Math.random() * interval[1];
+    this.root.updateMatrixWorld(true);
+    const origin = this.gun.muzzle.getWorldPosition(new Vector3());
+    const aimPoint = target.chest(new Vector3());
+    const miss = spread[0] + origin.distanceTo(aimPoint) * spread[1] + (this.leaping ? 0.4 : 0);
+    aimPoint.add(new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(miss));
+    match.shoot(origin, aimPoint.sub(origin).normalize(), this, match.botDamage);
+    this.muzzleTime = 0.05;
+    this.gun.burst.rotation.z = Math.random() * Math.PI;
+    this.clip -= 1;
+    if (this.clip <= 0) {
+      this.clip = CLIP;
+      this.reloadTimer = 1.6;
+      match.sound.mechanism(0, 'magOut');
+    }
+  }
+
+  animate(dt) {
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    this.flash -= dt;
+    this.shell.emissive.setScalar(this.flash > 0 ? 0.6 : 0);
+    if (!this.grounded) {
+      for (const leg of this.legs) {
+        leg.thigh.rotation.x = 0.55;
+        leg.knee.rotation.x = -1;
+      }
+      return;
+    }
+    this.walkPhase += speed * dt * 5.5;
+    const stride = Math.min(1, speed / 2);
+    this.legs.forEach((leg, index) => {
+      const phase = this.walkPhase + index * Math.PI;
+      leg.thigh.rotation.x = Math.sin(phase) * 0.7 * stride;
+      leg.knee.rotation.x = -Math.max(0, Math.sin(phase + 1)) * 0.9 * stride;
+    });
+  }
+}

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canopy</title>
+<meta name="claude:search" content="A WebXR virtual reality game for Meta Quest where you play as a slim robot and move only with your arms, like Gorilla Tag, with controllers or hand tracking. The walled low-poly forest arena has climbable trees, a treehouse, ruins, a crate yard, bounce pads, ice, vines, a pool, a weapon rack with a pistol, pump shotgun and assault rifle, a solo deathmatch against five legged robot bots, and CanopyOS for robot color, hats, antennas and eyes. Without a headset the page shows a flyover.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts.css">
+<style>
+:root{--bar:#1f2a17;--ink:#f3efe2;--muted:#b9c2a6;--accent:#f2c230}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bar);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block}
+footer{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:16px 24px;background:var(--bar);border-top:4px solid var(--accent)}
+h1{margin:0;font:400 36px/1.05 "Bowlby One",Impact,sans-serif;letter-spacing:.01em}
+#status{margin:0;flex:1 1 260px;color:var(--muted)}
+#enter{font:600 18px Barlow,sans-serif;padding:12px 28px;min-height:48px;border:0;border-radius:3px;background:var(--accent);color:#1f2a17;cursor:pointer}
+#enter:disabled{background:#4a573c;color:#9aa58a;cursor:default}
+#enter:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+nav{display:flex;gap:16px;font-size:14px}
+nav a{color:var(--muted)}
+nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+</style>
+<script type="importmap">
+{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<footer>
+<h1>Canopy</h1>
+<p id="status">Checking for a VR headset.</p>
+<button id="enter" type="button" disabled>Enter VR</button>
+<nav><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></nav>
+</footer>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
