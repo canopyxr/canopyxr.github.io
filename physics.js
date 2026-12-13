@@ -211,6 +211,7 @@ export class PhysicsWorld {
         free.copy(origin).addScaledVector(move, high);
         this.overlap(free, radius, hit.normal, passGhosts);
         hit.surface = this.touched ? this.touched.surface : 'rock';
+        hit.collider = this.touched;
         hit.position.copy(origin).addScaledVector(move, low);
         hit.fraction = low;
         hit.hit = true;

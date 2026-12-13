@@ -93,6 +93,8 @@ export function buildLevel(scene, world) {
 
   const woody = new Set([palette.bark, palette.barkDark, palette.wood, palette.plank]);
   const footprints = [];
+  const pieces = [];
+  let breakable = true;
 
   function box(x, y, z, width, height, depth, color, rotation, kind) {
     const quaternion = new Quaternion().setFromEuler(rotation || new Euler());
@@ -102,7 +104,8 @@ export function buildLevel(scene, world) {
     level.add(mesh);
     const surface = kind || (woody.has(color) ? 'wood' : 'rock');
     if (y - height / 2 < 0.1) footprints.push([x, z, Math.hypot(width, depth) / 2 + 0.1]);
-    world.add(new BoxCollider(new Vector3(x, y, z), new Vector3(width, height, depth), quaternion, surface));
+    const collider = world.add(new BoxCollider(new Vector3(x, y, z), new Vector3(width, height, depth), quaternion, surface));
+    if (breakable && surface !== 'ice') pieces.push({ kind: 'box', mesh, collider });
     return mesh;
   }
 
@@ -112,9 +115,14 @@ export function buildLevel(scene, world) {
     const mesh = new Mesh(new CylinderGeometry(outer * 0.97, outer, top - bottom, sides), lambert(color));
     mesh.position.set(x, (top + bottom) / 2, z);
     level.add(mesh);
-    world.add(new CylinderCollider(x, z, bottom, top, radius));
+    const collider = world.add(new CylinderCollider(x, z, bottom, top, radius));
     if (bottom < 0.1) footprints.push([x, z, radius + 0.15]);
+    if (breakable) pieces.push({ kind: 'cylinder', mesh, collider });
     return mesh;
+  }
+
+  function pieceOf(mesh) {
+    return pieces.find((piece) => piece.mesh === mesh);
   }
 
   function buildOutskirts() {
@@ -177,6 +185,7 @@ export function buildLevel(scene, world) {
   const wallPieces = [
     [-28.5, 4.4, 1.2], [-19, 3.6, 0.95], [-9.5, 5.0, 1.15], [0, 4.2, 1.0], [9.5, 3.4, 1.3], [19, 4.8, 1.05], [28.5, 3.9, 1.4],
   ];
+  breakable = false;
   for (const [offset, height, thickness] of wallPieces) {
     const shade = random() < 0.5 ? palette.rock : palette.rockDark;
     box(offset, height / 2, -half - thickness / 2, 9.6, height, thickness, shade);
@@ -184,6 +193,7 @@ export function buildLevel(scene, world) {
     box(-half - thickness / 2, height / 2, offset, thickness + 0.05, height + 0.2, 9.6, shade);
     box(half + thickness / 2, height / 2, offset, thickness + 0.15, height - 0.25, 9.6, shade);
   }
+  breakable = true;
   for (const [x, z, width, depth] of [[0, -half - 1, half * 2 + 4, 2], [0, half + 1, half * 2 + 4, 2], [-half - 1, 0, 2, half * 2 + 4], [half + 1, 0, 2, half * 2 + 4]]) {
     const barrier = world.add(new BoxCollider(new Vector3(x, BARRIER_HEIGHT / 2, z), new Vector3(width, BARRIER_HEIGHT, depth), new Quaternion(), 'rock'));
     barrier.ghost = true;
@@ -206,7 +216,8 @@ export function buildLevel(scene, world) {
     { x: 27, z: 12, radius: 0.75, height: 11 },
   ];
   for (const tree of trees) {
-    post(tree.x, tree.z, tree.radius, 0, tree.height, palette.bark);
+    const trunk = pieceOf(post(tree.x, tree.z, tree.radius, 0, tree.height, palette.bark));
+    trunk.decor = [];
     const roots = new Mesh(new CylinderGeometry(tree.radius * 1.05, tree.radius * 1.45, 0.5, 12), lambert(palette.barkDark));
     roots.position.set(tree.x, 0.25, tree.z);
     level.add(roots);
@@ -220,6 +231,7 @@ export function buildLevel(scene, world) {
       const leaf = new Mesh(jitter(new IcosahedronGeometry(size, 1), size * 0.18), leafMaterials[Math.floor(random() * 3)]);
       leaf.position.set(tree.x + dx, tree.height + dy, tree.z + dz);
       level.add(leaf);
+      trunk.decor.push({ mesh: leaf });
     }
 
     let angle = random() * Math.PI * 2;
@@ -236,19 +248,24 @@ export function buildLevel(scene, world) {
 
   const house = trees[4];
   const deckY = 5.6;
-  box(house.x, deckY, house.z, 5, 0.22, 5, palette.plank);
+  const deck = pieceOf(box(house.x, deckY, house.z, 5, 0.22, 5, palette.plank));
+  deck.decor = [];
   for (let i = 0; i < 4; i++) {
     const beam = new Mesh(new BoxGeometry(0.16, 0.16, 5.2), lambert(palette.wood));
     beam.position.set(house.x - 2 + i * 1.33, deckY - 0.19, house.z);
     level.add(beam);
+    deck.decor.push({ mesh: beam });
   }
-  box(house.x, deckY + 0.5, house.z - 2.45, 5, 0.12, 0.12, palette.wood);
-  box(house.x - 2.45, deckY + 0.5, house.z, 0.12, 0.12, 4.78, palette.wood);
-  box(house.x + 2.45, deckY + 0.5, house.z, 0.12, 0.12, 4.78, palette.wood);
+  for (const rail of [
+    box(house.x, deckY + 0.5, house.z - 2.45, 5, 0.12, 0.12, palette.wood),
+    box(house.x - 2.45, deckY + 0.5, house.z, 0.12, 0.12, 4.78, palette.wood),
+    box(house.x + 2.45, deckY + 0.5, house.z, 0.12, 0.12, 4.78, palette.wood),
+  ]) pieceOf(rail).restsOn = [deck];
   for (const [px, pz] of [[-2.45, -2.45], [2.45, -2.45], [-2.45, 0.8], [2.45, 0.8], [-2.45, 2.4], [2.45, 2.4]]) {
     const postMesh = new Mesh(new BoxGeometry(0.1, 0.5, 0.1), lambert(palette.wood));
     postMesh.position.set(house.x + px, deckY + 0.36, house.z + pz);
     level.add(postMesh);
+    deck.decor.push({ mesh: postMesh });
   }
 
   const steps = [
@@ -300,10 +317,12 @@ export function buildLevel(scene, world) {
     level.add(hill);
   }
 
+  breakable = false;
   box(RACK.x, 0.54, RACK.z - 0.19, 1.3, 1.08, 0.04, palette.wood);
   for (const side of [-1, 1]) box(RACK.x + side * 0.625, 0.54, RACK.z, 0.05, 1.08, 0.42, palette.plank);
   const shelves = [0.3, 0.62, 0.94];
   for (const height of shelves) box(RACK.x, height, RACK.z + 0.005, 1.21, 0.04, 0.39, palette.plank);
+  breakable = true;
   shadow(RACK.x, RACK.z, 0.75, 0.2);
   const rackSlots = {
     pistol: new Vector3(RACK.x, shelves[0] + 0.02, RACK.z + 0.03),
@@ -466,6 +485,7 @@ export function buildLevel(scene, world) {
     crates: CRATES.map(([x, y, z, yaw]) => ({ position: new Vector3(x, y, z), yaw })),
     healthPacks: HEALTH_PACKS.map(([x, z]) => new Vector3(x, 0, z)),
     whiteboard: { position: new Vector3(WHITEBOARD.x, 0, WHITEBOARD.z), yaw: WHITEBOARD.yaw },
+    bossSpot: new Vector3(TRAMPOLINE.x + TRAMPOLINE.size / 2 + 2, 0, TRAMPOLINE.z + TRAMPOLINE.size / 2 + 2),
     pads: [
       ...PADS.map(([x, z]) => ({ position: new Vector3(x, 0.18, z), radius: 0.8 })),
       { position: new Vector3(TRAMPOLINE.x, 0.36, TRAMPOLINE.z), radius: TRAMPOLINE.size / 2 - 0.2 },
@@ -477,7 +497,7 @@ export function buildLevel(scene, world) {
     deck: new Vector3(1.2, deckY + 0.11, -10.4),
     exit: new Vector3(1.2, deckY + 0.11, -9.6),
   };
-  return { spawn: new Vector3(0, 0, 3.4), spawnYaw: 0, perches, rackSlots, pool, vines: VINES, spawns, parkour, props };
+  return { spawn: new Vector3(0, 0, 3.4), spawnYaw: 0, perches, rackSlots, pool, vines: VINES, spawns, parkour, props, pieces };
 }
 
 export const SKY = palette.sky;

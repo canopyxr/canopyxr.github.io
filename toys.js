@@ -78,6 +78,7 @@ export class ToyBox {
     this.scene = scene;
     this.sound = sound;
     this.physics = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
+    this.statics = new Map();
     this.physics.broadphase = new CANNON.SAPBroadphase(this.physics);
     this.physics.allowSleep = true;
     this.physics.solver.iterations = 12;
@@ -127,6 +128,7 @@ export class ToyBox {
 
   addStatic(collider) {
     const body = new CANNON.Body({ mass: 0, material: solid });
+    this.statics.set(collider, body);
     if (collider instanceof BoxCollider) {
       body.addShape(new CANNON.Box(toVec(collider.half)));
       body.quaternion.set(collider.rotation.x, collider.rotation.y, collider.rotation.z, collider.rotation.w);
@@ -136,6 +138,13 @@ export class ToyBox {
     body.position.copy(toVec(collider.center));
     this.physics.addBody(body);
     return body;
+  }
+
+  dropStatic(collider) {
+    const body = this.statics.get(collider);
+    if (!body) return;
+    this.statics.delete(collider);
+    this.removeStatic(body);
   }
 
   removeStatic(body) {

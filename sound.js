@@ -509,6 +509,75 @@ export class Sound {
     this.ring(time, out, 900, 0.3, 0.25, 'square', 0.3);
   }
 
+  laserCharge(position, duration) {
+    if (!this.context) return;
+    const context = this.context;
+    const time = context.currentTime;
+    const out = this.at(position);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.05, time);
+    gain.gain.exponentialRampToValueAtTime(0.9, time + duration);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration + 0.15);
+    gain.connect(out);
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(600, time);
+    filter.frequency.exponentialRampToValueAtTime(5000, time + duration);
+    filter.connect(gain);
+    for (const [type, start, end] of [['sawtooth', 120, 1300], ['square', 182, 1950]]) {
+      const tone = context.createOscillator();
+      tone.type = type;
+      tone.frequency.setValueAtTime(start, time);
+      tone.frequency.exponentialRampToValueAtTime(end, time + duration);
+      tone.connect(filter);
+      tone.start(time);
+      tone.stop(time + duration + 0.2);
+    }
+    const flutter = context.createOscillator();
+    flutter.frequency.setValueAtTime(6, time);
+    flutter.frequency.linearRampToValueAtTime(28, time + duration);
+    const depth = context.createGain();
+    depth.gain.value = 0.25;
+    flutter.connect(depth).connect(gain.gain);
+    flutter.start(time);
+    flutter.stop(time + duration + 0.2);
+  }
+
+  laserHum(context, out) {
+    const now = context.currentTime;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.5, now + 0.05);
+    gain.connect(out);
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 900;
+    filter.Q.value = 1.2;
+    filter.connect(gain);
+    const tones = [['sawtooth', 110], ['square', 221], ['sawtooth', 1650]].map(([type, frequency]) => {
+      const tone = context.createOscillator();
+      tone.type = type;
+      tone.frequency.value = frequency;
+      tone.connect(filter);
+      tone.start(now);
+      return tone;
+    });
+    tones[0].onended = () => out.disconnect();
+    return {
+      move(point) {
+        const time = context.currentTime;
+        out.positionX.setValueAtTime(point.x, time);
+        out.positionY.setValueAtTime(point.y, time);
+        out.positionZ.setValueAtTime(point.z, time);
+      },
+      stop() {
+        const time = context.currentTime;
+        gain.gain.setTargetAtTime(0, time, 0.03);
+        for (const tone of tones) tone.stop(time + 0.2);
+      },
+    };
+  }
+
   whistle(context, out) {
     const now = context.currentTime;
     const gain = context.createGain();
@@ -566,6 +635,7 @@ export class Sound {
     });
     out.connect(this.master);
     if (kind === 'whistle') return this.whistle(context, out);
+    if (kind === 'laser') return this.laserHum(context, out);
     const gain = context.createGain();
     gain.gain.value = 0;
     gain.connect(out);

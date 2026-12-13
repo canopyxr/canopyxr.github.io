@@ -4,18 +4,24 @@ import {
 } from 'three';
 import { makeHit } from './physics.js';
 import { Bot } from './bots.js';
-import { Boss } from './boss.js';
+import { Boss, Drone, BOSS_HEALTH } from './boss.js';
 
 const GRAVITY = 9.8;
 const RESPAWN_DELAY = 3;
 const PACK_HEAL = 50;
 const PACK_RESPAWN = 20;
 const REVIVE_TIME = 3;
-const AUTO_REVIVE = 10;
+const AUTO_REVIVE = 6;
 const REVIVE_REACH = 1.5;
-const ALLIES = 5;
+const TEAMS = { walker: { size: 5, launchers: 3 }, flyer: { size: 5, launchers: 3 } };
+const HIT_FX_GAP = 0.12;
+const DRONE_WAVE = 4;
+const TEAM_HEALTH = 200;
+const DRONE_WAVE_GAP = 2;
+const DRONE_PHASE = BOSS_HEALTH / 4;
 const RESULT_TIME = 6;
 const HEAVY = 1.5;
+const SHOT_SOUND_GAP = 0.03;
 const BOTS = [
   { name: 'RUST', color: 0xc0472e },
   { name: 'BOLT', color: 0x2f6fd0 },
@@ -42,6 +48,7 @@ class PlayerActor {
     this.color = 0x8e979c;
     this.head = new Vector3();
     this.position = new Vector3();
+    this.maxHealth = 100;
     this.health = 100;
     this.alive = true;
     this.downed = false;
@@ -90,12 +97,17 @@ export class Deathmatch {
     this.spawns = level.spawns.filter((spot) => world.overlap(spot.clone().add(new Vector3(0, 0.35, 0)), 0.32, new Vector3()) <= 0);
     this.allBots = BOTS.map(({ name, color }) => new Bot(scene, name, color));
     this.boss = new Boss(scene);
+    this.drones = [];
+    this.wrecks = [];
+    this.dronePool = [];
+    this.droneTimer = 0;
     this.mode = 'deathmatch';
     this.botCount = 0;
     this.pads = level.props.pads;
     this.result = null;
     this.resultTimer = 0;
     this.revivingBot = null;
+    this.lastShotSound = 0;
     this.player = new PlayerActor();
     this.skill = DIFFICULTY[1];
     this.bots = [];
@@ -118,7 +130,7 @@ export class Deathmatch {
     const tracerShape = new CylinderGeometry(0.004, 0.004, 1, 4);
     tracerShape.translate(0, 0.5, 0);
     const tracerMaterial = new MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.8, depthWrite: false });
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 48; i++) {
       const tracer = new Mesh(tracerShape, tracerMaterial);
       tracer.visible = false;
       scene.add(tracer);
@@ -278,23 +290,86 @@ export class Deathmatch {
     this.announce(helper === actor ? `${actor.name} IS BACK` : `${helper.name} > ${actor.name} UP`);
     this.sound.heal(actor.position.clone().setY(actor.position.y + 0.8));
     if (actor === this.player) {
-      actor.health = 50;
+      actor.health = actor.maxHealth / 2;
       actor.sinceHurt = 0;
       this.events.revived = true;
       return;
     }
     actor.standUp();
-    actor.health = 60;
+    actor.health = actor.maxHealth * 0.6;
   }
 
-  startBoss(head, start, allySpots, bossSpot) {
+  refreshActors() {
+    this.actors = [this.player, ...this.bots, this.boss, ...this.drones];
+  }
+
+  releaseDrones() {
+    const boss = this.boss;
+    for (let i = 0; i < DRONE_WAVE; i++) {
+      const drone = this.dronePool.find((candidate) => !candidate.alive && !this.drones.includes(candidate) && !this.wrecks.includes(candidate)) || new Drone(this.scene);
+      if (!this.dronePool.includes(drone)) this.dronePool.push(drone);
+      const angle = (i / DRONE_WAVE) * Math.PI * 2 + Math.random();
+      const out = new Vector3(Math.cos(angle), 0.4, Math.sin(angle));
+      drone.spawn(boss.position.clone().add(new Vector3(0, 1.4, 0)).addScaledVector(out, 1.4), out.multiplyScalar(6));
+      this.drones.push(drone);
+    }
+    this.refreshActors();
+    this.sound.mechanism(0, 'pumpBack');
+    this.announce('DRONES');
+  }
+
+  droneDown(drone, attacker) {
+    if (attacker && attacker !== drone) attacker.kills += 1;
+    this.effects?.pop(drone.chest(new Vector3()));
+    this.sound.thud(drone.chest(new Vector3()), 0.6);
+    drone.crash();
+    this.drones.splice(this.drones.indexOf(drone), 1);
+    this.wrecks.push(drone);
+    this.refreshActors();
+  }
+
+  updateWrecks(dt) {
+    for (const drone of [...this.wrecks]) {
+      if (!drone.fall(dt, this)) continue;
+      const center = drone.chest(new Vector3());
+      this.effects?.explosion(center);
+      this.sound.boom(center);
+      this.scrap(center, [0x4a4f54, 0xb83224, 0x2c3034], 8, 0.1);
+      drone.hide();
+      this.wrecks.splice(this.wrecks.indexOf(drone), 1);
+    }
+  }
+
+  updateDrones(dt) {
+    const { boss } = this;
+    if (boss.alive && boss.flying && boss.health < DRONE_PHASE && !this.drones.length) {
+      this.droneTimer -= dt;
+      if (this.droneTimer <= 0) {
+        this.droneTimer = DRONE_WAVE_GAP;
+        this.releaseDrones();
+      }
+    }
+    for (const drone of [...this.drones]) drone.update(dt, this);
+    this.updateWrecks(dt);
+  }
+
+  clearDrones() {
+    for (const drone of [...this.drones, ...this.wrecks]) drone.hide();
+    this.drones.length = 0;
+    this.wrecks.length = 0;
+    this.droneTimer = 0;
+  }
+
+  startBoss(head, start, allySpots, bossSpot, variant) {
     if (this.active) this.stop();
+    this.clearDrones();
     this.mode = 'boss';
     this.active = true;
     this.result = null;
     this.player.follow(head);
     this.player.team = 'blue';
-    this.player.health = 100;
+    this.player.maxHealth = TEAM_HEALTH;
+    this.player.health = this.player.maxHealth;
     this.player.alive = true;
     this.player.downed = false;
     this.player.reviveProgress = 0;
@@ -302,15 +377,18 @@ export class Deathmatch {
       bot.alive = false;
       bot.root.visible = false;
     }
-    this.bots = this.allBots.slice(0, ALLIES);
+    const team = TEAMS[variant];
+    this.bots = this.allBots.slice(0, team.size);
     this.bots.forEach((bot, index) => {
       bot.team = 'blue';
-      bot.arm('rifle');
+      bot.maxHealth = TEAM_HEALTH;
+      bot.arm(index < team.launchers ? 'launcher' : 'rifle');
+      bot.setHeavy(true);
       bot.spawn(allySpots[index]);
       bot.yaw = Math.atan2(-(bossSpot.x - bot.position.x), -(bossSpot.z - bot.position.z));
     });
-    this.boss.spawn(bossSpot, Math.atan2(-(start.x - bossSpot.x), -(start.z - bossSpot.z)));
-    this.actors = [this.player, ...this.bots, this.boss];
+    this.boss.spawn(bossSpot, Math.atan2(-(start.x - bossSpot.x), -(start.z - bossSpot.z)), variant);
+    this.refreshActors();
     for (const actor of this.actors) {
       actor.kills = 0;
       actor.deaths = 0;
@@ -327,6 +405,7 @@ export class Deathmatch {
 
   finishBoss() {
     if (this.result) return;
+    for (const drone of [...this.drones]) this.droneDown(drone, null);
     this.result = 'VICTORY';
     this.resultTimer = RESULT_TIME;
     this.announce(this.result);
@@ -360,6 +439,27 @@ export class Deathmatch {
         this.damage(actor, 55 * falloff + 5, boss, null, 'legs');
       }
     }
+  }
+
+  hitFx(actor, point) {
+    if (this.time - actor.fxTime < HIT_FX_GAP) return;
+    actor.fxTime = this.time;
+    const spot = point ? point.clone() : actor.chest(new Vector3());
+    if (!point) {
+      const spread = actor.isBoss ? 1.2 : 0.25;
+      spot.add(new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spread));
+    }
+    this.effects?.pop(spot);
+  }
+
+  smash(spheres, push) {
+    if (!this.destruction) return;
+    this.destruction.smash(spheres, push);
+    for (const sphere of spheres) this.onSmash?.(sphere.center, sphere.radius + 0.4);
+  }
+
+  breakable(collider) {
+    return Boolean(collider && this.destruction?.isBreakable(collider));
   }
 
   knock(push) {
@@ -396,20 +496,21 @@ export class Deathmatch {
       const center = pack.mesh.position.clone().add(new Vector3(0, 0.12, 0));
       let taker = null;
       const { player } = this;
-      if (player.alive && player.health < 100) {
+      if (player.alive && player.health < player.maxHealth) {
         const near = Math.hypot(player.position.x - center.x, player.position.z - center.z) < 0.55 && player.position.y < center.y + 1.2;
         if (near || hands.some((hand) => hand && hand.distanceTo(center) < 0.25)) taker = player;
       }
       for (const bot of this.bots) {
-        if (taker || !bot.alive || bot.health >= 100) continue;
+        if (taker || !bot.alive || bot.health >= bot.maxHealth) continue;
         if (bot.position.distanceTo(pack.mesh.position) < 0.5) taker = bot;
       }
       if (!taker) continue;
-      taker.health = Math.min(100, taker.health + PACK_HEAL);
+      const heal = this.bossMode ? taker.maxHealth : PACK_HEAL;
+      taker.health = Math.min(taker.maxHealth, taker.health + heal);
       pack.mesh.visible = false;
       pack.timer = PACK_RESPAWN;
       this.sound.heal(center);
-      if (taker === player) this.announce('+50 HP');
+      if (taker === player) this.announce(this.bossMode ? 'FULL HP' : `+${PACK_HEAL} HP`);
     }
   }
 
@@ -449,7 +550,7 @@ export class Deathmatch {
       actor.kills = 0;
       actor.deaths = 0;
     }
-    this.player.health = 100;
+    this.player.health = this.player.maxHealth;
     this.player.alive = true;
     for (const bot of this.bots) this.revive(bot);
     this.hud.visible = true;
@@ -467,13 +568,17 @@ export class Deathmatch {
     this.carried = [null, null];
     if (this.mode === 'boss') {
       this.boss.hide();
+      this.clearDrones();
       for (const bot of this.allBots) {
         bot.team = null;
+        bot.maxHealth = 100;
         bot.arm('pistol');
+        bot.setHeavy(false);
         bot.standUp();
         bot.downed = false;
       }
       this.player.team = null;
+      this.player.maxHealth = 100;
       this.player.downed = false;
       this.mode = 'deathmatch';
       this.result = null;
@@ -488,7 +593,7 @@ export class Deathmatch {
     for (const chunk of this.debris) this.scene.remove(chunk.mesh);
     this.debris.length = 0;
     this.player.alive = true;
-    this.player.health = 100;
+    this.player.health = this.player.maxHealth;
     this.overlay.visible = false;
     this.hud.visible = false;
     this.strap.visible = false;
@@ -560,7 +665,10 @@ export class Deathmatch {
     const end = origin.clone().addScaledVector(direction, limit);
     if (shooter !== this.player) {
       this.tracer(origin, end);
-      this.sound.shotAt(origin);
+      if (this.time - this.lastShotSound >= SHOT_SOUND_GAP) {
+        this.sound.shotAt(origin);
+        this.lastShotSound = this.time;
+      }
       if (!struck && wall.hit) {
         this.armory.strike(wall, true);
         this.onWall?.(wall, damage);
@@ -598,6 +706,11 @@ export class Deathmatch {
 
   damage(actor, amount, attacker, point, part = 'torso') {
     if (!actor.alive || this.result) return;
+    if (actor !== this.player) this.hitFx(actor, point);
+    if (actor.isDrone) {
+      if (actor.hurt(attacker && attacker !== this.player ? amount * 0.5 : amount, part)) this.droneDown(actor, attacker);
+      return;
+    }
     if (actor.isBoss) {
       if (actor.hurt(attacker && attacker !== this.player ? amount * 0.5 : amount, part)) {
         if (attacker) attacker.kills += 1;
@@ -784,6 +897,14 @@ export class Deathmatch {
         hit = { bot: this.boss, part: this.boss.struckPart };
       }
     }
+    for (const drone of this.drones) {
+      if (!drone.alive || !this.foes(source, drone)) continue;
+      const t = drone.rayHit(origin, direction, found ? found.distance : limit);
+      if (t !== null) {
+        found = { distance: t, parent: drone.root };
+        hit = { bot: drone, part: drone.struckPart };
+      }
+    }
     for (const bot of this.bots) {
       if (!bot.alive || !this.foes(source, bot)) continue;
       const t = bot.rayHit(origin, direction, found ? found.distance : limit);
@@ -929,12 +1050,12 @@ export class Deathmatch {
     if (player.alive) {
       player.follow(head);
       player.sinceHurt += dt;
-      if (player.sinceHurt > 4) player.health = Math.min(100, player.health + 15 * dt);
+      if (player.sinceHurt > 4) player.health = Math.min(player.maxHealth, player.health + 15 * dt);
     } else {
       player.respawnTimer -= dt;
       if (player.respawnTimer <= 0) {
         player.alive = true;
-        player.health = 100;
+        player.health = player.maxHealth;
         this.events.respawn = this.farSpot();
       }
     }
@@ -962,7 +1083,7 @@ export class Deathmatch {
       material.opacity = Math.min(0.88, 0.5 + (RESPAWN_DELAY - player.respawnTimer) * 0.4);
     } else {
       material.color.set(0x8a0e0e);
-      material.opacity = this.hurtFlash * 1.2 + (player.health < 35 ? 0.12 : 0);
+      material.opacity = this.hurtFlash * 1.2 + (player.health < player.maxHealth * 0.35 ? 0.12 : 0);
     }
     this.overlay.visible = material.opacity > 0.01;
     this.drawHud();
@@ -974,7 +1095,7 @@ export class Deathmatch {
     if (player.alive) {
       player.follow(head);
       player.sinceHurt += dt;
-      if (player.sinceHurt > 4) player.health = Math.min(100, player.health + 15 * dt);
+      if (player.sinceHurt > 4) player.health = Math.min(player.maxHealth, player.health + 15 * dt);
     }
     const partners = [player, ...this.bots];
     const before = new Map(partners.map((actor) => [actor, actor.reviveProgress]));
@@ -982,7 +1103,7 @@ export class Deathmatch {
       if (!bot.alive) continue;
       bot.update(dt, this);
       bot.sinceHurt += dt;
-      if (bot.sinceHurt > 4) bot.health = Math.min(100, bot.health + 10 * dt);
+      if (bot.sinceHurt > 4) bot.health = Math.min(bot.maxHealth, bot.health + 10 * dt);
     }
     this.revivingBot = null;
     if (player.alive && !this.result) {
@@ -1003,6 +1124,7 @@ export class Deathmatch {
     }
     for (const bot of this.bots) bot.showDowned(dt);
     this.boss.update(dt, this);
+    this.updateDrones(dt);
     if (this.result) {
       this.resultTimer -= dt;
       if (this.resultTimer <= 0) this.events.finished = true;
@@ -1021,7 +1143,7 @@ export class Deathmatch {
       material.opacity = 0.7 - Math.min(0.4, player.reviveProgress * 0.13);
     } else {
       material.color.set(0x8a0e0e);
-      material.opacity = this.hurtFlash * 1.2 + (player.health < 35 ? 0.12 : 0);
+      material.opacity = this.hurtFlash * 1.2 + (player.health < player.maxHealth * 0.35 ? 0.12 : 0);
     }
     this.overlay.visible = material.opacity > 0.01;
     this.drawHud();
@@ -1070,7 +1192,7 @@ export class Deathmatch {
     context.font = `bold 26px ${FONT}`;
     context.fillStyle = '#cfe8c4';
     context.fillText(player.alive ? 'HP' : (player.downed ? 'DOWN' : 'DEAD'), 10, 10);
-    const health = Math.max(0, player.health) / 100;
+    const health = Math.max(0, player.health) / player.maxHealth;
     context.fillStyle = '#26332a';
     context.fillRect(76, 12, 168, 24);
     context.fillStyle = health > 0.35 ? '#6ee068' : '#ff5a4a';

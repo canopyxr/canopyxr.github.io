@@ -162,6 +162,20 @@ export class Effects {
     this.spark(position, 50, 14);
   }
 
+  pop(position) {
+    const flash = this.flashes.find((candidate) => candidate.life <= 0) || this.flashes[0];
+    flash.life = 0.14;
+    flash.span = 0.14;
+    flash.size = 0.3;
+    flash.mesh.position.copy(position);
+    flash.mesh.visible = true;
+    for (let i = 0; i < 3; i++) {
+      const drift = new Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5);
+      this.smoke(position.clone().addScaledVector(drift, 0.05), drift, 0.04 + Math.random() * 0.03, 0.7, 0x4f4d4a);
+    }
+    this.spark(position, 8, 3.5);
+  }
+
   splat(point, normal, color, parent) {
     const mesh = this.splats[this.nextSplat];
     this.nextSplat = (this.nextSplat + 1) % this.splats.length;
@@ -974,7 +988,7 @@ export function makeBow(box) {
 const LAUNCH_SPEED = 32;
 const LOAD_REACH = 0.15;
 
-function buildLauncher() {
+export function buildLauncher() {
   const group = new Group();
   const tube = lambert(0x4f5a2e);
   const dark = lambert(0x1b1d1f);

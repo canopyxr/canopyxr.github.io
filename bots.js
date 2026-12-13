@@ -3,6 +3,7 @@ import {
 } from 'three';
 import { makeHit } from './physics.js';
 import { buildPistol, buildRifle } from './guns.js';
+import { buildLauncher } from './gadgets.js';
 
 const GRAVITY = 9.8;
 const RADIUS = 0.28;
@@ -53,11 +54,17 @@ const EAR_RELOAD = 10;
 const EAR_GAP = 0.5;
 const EAR_FIRST = [3, 6];
 const GRENADES = 2;
+const TUBE_RELOAD = 3;
+const TUBE_SPEED = 32;
 const PAD_LAUNCH = 5;
 const COVER_HIDE = 1.6;
 const COVER_PEEK = 1.4;
 const COVER_HEAL = 5;
 const helpMark = new MeshBasicMaterial({ color: 0x3fd65a });
+const AUTO_INTERVAL = 1 / 11;
+const AUTO_CLIP = 30;
+const AUTO_RELOAD = 2;
+const AUTO_DAMAGE = 0.25;
 const NOSE_FORWARD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
 function buildBody(color) {
@@ -115,9 +122,9 @@ function buildBody(color) {
     span(limb(arm, joint, 0.019), elbows[i], fists[i]);
     piece(arm, new BoxGeometry(0.04, 0.05, 0.055), materials[name], fists[i].x, fists[i].y, fists[i].z);
   });
-  const earRockets = [-1, 1].map((side) => {
+  const makeEarRocket = (side, height) => {
     const rocket = new Group();
-    rocket.position.set(side * 0.105, 1.03, -0.01);
+    rocket.position.set(side * 0.105, height, -0.01);
     const tube = piece(rocket, new CylinderGeometry(0.014, 0.014, 0.12, 8), plate, 0, 0, 0);
     tube.rotation.x = Math.PI / 2;
     const tip = piece(rocket, new ConeGeometry(0.014, 0.04, 8), rocketRed, 0, 0, -0.08);
@@ -125,12 +132,14 @@ function buildBody(color) {
     piece(rocket, new BoxGeometry(0.012, 0.02, 0.03), joint, -side * 0.012, 0, 0.02);
     groups.head.add(rocket);
     return rocket;
-  });
+  };
+  const earRockets = [-1, 1].map((side) => makeEarRocket(side, 1.03));
+  const extraRockets = [0.985, 1.075].flatMap((height) => [1, -1].map((side) => makeEarRocket(side, height)));
   const gun = buildPistol();
   gun.group.position.copy(fists[1]).add(new Vector3(-0.012, 0.01, -0.012));
   groups.armR.add(gun.group);
 
-  return { root, legs, aim, gun, groups, materials, fists, earRockets };
+  return { root, legs, aim, gun, groups, materials, fists, earRockets, extraRockets };
 }
 
 export class Bot {
@@ -144,6 +153,7 @@ export class Bot {
     this.velocity = new Vector3();
     this.yaw = 0;
     this.pitch = 0;
+    this.maxHealth = 100;
     this.health = 100;
     this.alive = false;
     this.kills = 0;
@@ -188,6 +198,19 @@ export class Bot {
     this.rifle.group.position.copy(this.pistol.group.position);
     this.rifle.group.visible = false;
     this.groups.armR.add(this.rifle.group);
+    this.tube = this.buildTube();
+    this.heavy = false;
+    for (const rocket of this.extraRockets) rocket.visible = false;
+    this.shoulderGuns = [-1, 1].map((side) => {
+      const gun = buildRifle();
+      gun.group.scale.setScalar(0.75);
+      gun.group.position.set(side * 0.2, 0.11, 0.08);
+      gun.group.visible = false;
+      this.aim.add(gun.group);
+      return { gun, clip: AUTO_CLIP, reload: 0, flash: 0, timer: 0 };
+    });
+    this.tubeTimer = 0;
+    this.fxTime = 0;
     this.team = null;
     this.downed = false;
     this.reviveProgress = 0;
@@ -211,10 +234,93 @@ export class Bot {
     scene.add(this.marker);
   }
 
+  buildTube() {
+    const model = buildLauncher();
+    model.group.position.copy(this.pistol.group.position).add(new Vector3(0, -0.04, 0.12));
+    model.group.visible = false;
+    model.loaded.visible = true;
+    const muzzle = new Group();
+    muzzle.position.copy(model.muzzle);
+    model.group.add(muzzle);
+    const burst = new Group();
+    model.group.add(burst);
+    this.groups.armR.add(model.group);
+    return { group: model.group, loaded: model.loaded, muzzle, burst };
+  }
+
+  setHeavy(on) {
+    this.heavy = on;
+    for (const rocket of this.extraRockets) rocket.visible = on;
+    for (const mount of this.shoulderGuns) {
+      mount.gun.group.visible = on;
+      mount.clip = AUTO_CLIP;
+      mount.reload = 0;
+    }
+    this.salvo = 0;
+  }
+
+  get headRack() {
+    const [left, right] = this.earRockets;
+    return this.heavy ? [right, left, ...this.extraRockets] : [right, left];
+  }
+
+  fireShoulders(dt, match, target, turn) {
+    if (!this.heavy) return;
+    for (const mount of this.shoulderGuns) {
+      mount.flash -= dt;
+      mount.timer -= dt;
+      mount.gun.burst.visible = mount.flash > 0;
+      if (mount.reload > 0) {
+        mount.reload -= dt;
+        if (mount.reload <= 0) mount.clip = AUTO_CLIP;
+        continue;
+      }
+      if (!target || Math.abs(turn) > 0.3 || mount.timer > 0) continue;
+      mount.timer = AUTO_INTERVAL;
+      this.autoShot(mount.gun, match, target);
+      mount.flash = 0.04;
+      mount.clip -= 1;
+      if (mount.clip <= 0) mount.reload = AUTO_RELOAD;
+    }
+  }
+
+  autoShot(gun, match, target) {
+    this.root.updateMatrixWorld(true);
+    const origin = gun.muzzle.getWorldPosition(new Vector3());
+    const aimPoint = target.chest(new Vector3());
+    const { miss } = match.skill;
+    const spread = miss[0] + origin.distanceTo(aimPoint) * miss[1] + (this.leaping ? 0.4 : 0);
+    aimPoint.add(new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spread));
+    match.shoot(origin, aimPoint.sub(origin).normalize(), this, match.botDamage * AUTO_DAMAGE);
+    gun.burst.rotation.z = Math.random() * Math.PI;
+  }
+
   arm(kind) {
     this.gun.group.visible = false;
-    this.gun = kind === 'rifle' ? this.rifle : this.pistol;
+    this.gun = { rifle: this.rifle, launcher: this.tube }[kind] || this.pistol;
     this.gun.group.visible = this.parts.armR.attached;
+    this.tubeTimer = 1 + Math.random() * 2;
+  }
+
+  fireTube(dt, match, target, turn) {
+    this.tubeTimer -= dt;
+    this.tube.loaded.visible = this.tubeTimer <= 0;
+    if (!target || Math.abs(turn) > 0.25 || this.tubeTimer > 0 || !match.toys) return;
+    const distance = target.position.distanceTo(this.position);
+    if (distance < 5 || distance > 40) return;
+    this.root.updateMatrixWorld(true);
+    const origin = this.tube.muzzle.getWorldPosition(new Vector3());
+    const direction = target.chest(new Vector3()).sub(origin);
+    direction.y += direction.length() * 0.01;
+    direction.normalize();
+    match.toys.launchRocket(origin.addScaledVector(direction, 0.25), direction, TUBE_SPEED, this);
+    const back = origin.addScaledVector(direction, -1.3);
+    for (let i = 0; i < 5; i++) {
+      const drift = direction.clone().multiplyScalar(-1.5 - Math.random()).add(new Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5));
+      match.effects?.smoke(back, drift, 0.05 + Math.random() * 0.04, 1);
+    }
+    match.sound.shotAt(origin);
+    this.tubeTimer = TUBE_RELOAD;
   }
 
   lieDown(world) {
@@ -320,8 +426,7 @@ export class Bot {
     this.rocket = null;
   }
 
-  fireEar(side, match, target) {
-    const ear = this.earRockets[side];
+  fireEar(ear, match, target) {
     this.root.updateMatrixWorld(true);
     const from = ear.getWorldPosition(new Vector3());
     const aimPoint = target ? target.chest(new Vector3()) : from.clone().add(new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)));
@@ -337,22 +442,19 @@ export class Bot {
   earsUpdate(dt, match, target, turn) {
     this.earTimer -= dt;
     if (this.earTimer > 0 || !this.parts.head.attached) return;
-    if (this.salvo === 1) {
-      this.fireEar(0, match, target);
+    const rack = this.headRack;
+    if (this.salvo >= rack.length) {
       this.salvo = 0;
-      this.earTimer = EAR_RELOAD;
-      return;
+      for (const ear of rack) ear.visible = true;
     }
     if (this.salvo === 0) {
-      this.salvo = -1;
-      for (const ear of this.earRockets) ear.visible = true;
+      if (!target || Math.abs(turn) > 0.25) return;
+      const distance = target.position.distanceTo(this.position);
+      if (distance < 3 || distance > 24) return;
     }
-    if (!target || Math.abs(turn) > 0.25) return;
-    const distance = target.position.distanceTo(this.position);
-    if (distance < 3 || distance > 24) return;
-    this.fireEar(1, match, target);
-    this.salvo = 1;
-    this.earTimer = EAR_GAP;
+    this.fireEar(rack[this.salvo], match, target);
+    this.salvo += 1;
+    this.earTimer = this.salvo >= rack.length ? EAR_RELOAD : EAR_GAP;
   }
 
   locate() {
@@ -401,13 +503,13 @@ export class Bot {
   spawn(point) {
     this.position.copy(point);
     this.velocity.set(0, 0, 0);
-    this.health = 100;
+    this.health = this.maxHealth;
     this.alive = true;
     this.rocket = null;
     this.fetching = null;
     this.earTimer = EAR_FIRST[0] + Math.random() * (EAR_FIRST[1] - EAR_FIRST[0]);
-    this.salvo = -1;
-    for (const ear of this.earRockets) ear.visible = true;
+    this.salvo = 0;
+    for (const ear of this.headRack) ear.visible = true;
     this.restore();
     this.standUp();
     this.downed = false;
@@ -425,7 +527,7 @@ export class Bot {
     this.route = null;
     this.goal = null;
     this.target = null;
-    this.clip = CLIP;
+    this.clip = this.gun === this.rifle ? AUTO_CLIP : CLIP;
     this.reloadTimer = 0;
     this.fireTimer = 0.8 + Math.random();
     this.leaping = false;
@@ -591,17 +693,17 @@ export class Bot {
 
   plan(match) {
     const { target } = this;
-    if (this.packGoal && (!this.packGoal.mesh.visible || this.health >= 90)) this.packGoal = null;
+    if (this.packGoal && (!this.packGoal.mesh.visible || this.health >= this.maxHealth * 0.9)) this.packGoal = null;
     if (this.reviveTarget && !this.reviveTarget.downed) this.reviveTarget = null;
     if (this.route || this.fetching || this.carriedBy >= 0) return;
     if (match.mode === 'boss' && !this.reviveTarget && this.health > 20) this.reviveTarget = match.needsRevive(this);
     if (this.reviveTarget) return;
-    if (!this.packGoal && this.health < 45) this.packGoal = match.nearestPack(this.position, 22);
+    if (!this.packGoal && this.health < this.maxHealth * 0.45) this.packGoal = match.nearestPack(this.position, 22);
     if (this.packGoal) {
       this.cover = null;
       return;
     }
-    if (!this.cover && this.coverCooldown <= 0 && this.health < 55 && target && this.visible && !this.limping) {
+    if (!this.cover && this.coverCooldown <= 0 && this.health < this.maxHealth * 0.55 && target && this.visible && !this.limping) {
       const spot = match.coverSpot(this, target);
       if (spot) this.cover = { spot, threat: target, timer: 8, phase: 'go', clock: 0, side: Math.random() < 0.5 ? -1 : 1 };
       this.coverCooldown = 6;
@@ -612,7 +714,7 @@ export class Bot {
 
   planPad(match) {
     const { target } = this;
-    if (target && this.health < 40 && target.position.distanceTo(this.position) < 6) {
+    if (target && this.health < this.maxHealth * 0.4 && target.position.distanceTo(this.position) < 6) {
       const pad = match.nearestPad(this.position, 6);
       if (pad) this.setPad(pad, this.position.clone().sub(target.position));
       return;
@@ -655,7 +757,7 @@ export class Bot {
   takeCover(dt) {
     const cover = this.cover;
     cover.timer -= dt;
-    if (cover.timer <= 0 || this.health >= 85 || !cover.threat.alive) {
+    if (cover.timer <= 0 || this.health >= this.maxHealth * 0.85 || !cover.threat.alive) {
       this.cover = null;
       return;
     }
@@ -668,7 +770,7 @@ export class Bot {
     }
     cover.clock += dt;
     if (cover.phase === 'hide') {
-      this.health = Math.min(100, this.health + COVER_HEAL * dt);
+      this.health = Math.min(this.maxHealth, this.health + COVER_HEAL * dt);
       if (cover.clock >= COVER_HIDE) {
         cover.phase = 'peek';
         cover.clock = 0;
@@ -841,6 +943,7 @@ export class Bot {
     this.punchTimer -= dt;
     this.gun.burst.visible = this.muzzleTime > 0;
     this.earsUpdate(dt, match, target, turn);
+    this.fireShoulders(dt, match, target, turn);
     if (this.rocket && target && Math.abs(turn) < 0.25) {
       const distance = target.position.distanceTo(this.position);
       if (distance > 4 && distance < 24) this.fireRocket(match, target);
@@ -854,9 +957,24 @@ export class Bot {
       }
       return;
     }
+    if (this.gun === this.tube) {
+      this.fireTube(dt, match, target, turn);
+      return;
+    }
     if (!target || Math.abs(turn) > 0.3 || this.reloadTimer > 0) return;
     this.fireTimer -= dt;
     if (this.fireTimer > 0) return;
+    if (this.gun === this.rifle) {
+      this.fireTimer = AUTO_INTERVAL;
+      this.autoShot(this.rifle, match, target);
+      this.muzzleTime = 0.04;
+      this.clip -= 1;
+      if (this.clip <= 0) {
+        this.clip = AUTO_CLIP;
+        this.reloadTimer = AUTO_RELOAD;
+      }
+      return;
+    }
     const { interval, miss: spread } = match.skill;
     this.fireTimer = interval[0] + Math.random() * interval[1];
     this.root.updateMatrixWorld(true);

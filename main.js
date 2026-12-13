@@ -16,6 +16,7 @@ import { ToyBox } from './toys.js';
 import { ShootingRange, HoopChallenge, Bowling } from './games.js';
 import { Crates } from './crates.js';
 import { Whiteboard } from './whiteboard.js';
+import { Destruction } from './destruction.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
 import { DeskControls, POINT, FIST } from './pc.js';
@@ -86,7 +87,8 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onToggleMatch: () => toggleMatch(),
   onDodgeball: () => enterDodge(),
   onVolleyball: () => enterVolleyball(),
-  onBoss: () => enterBoss(),
+  onBoss: () => enterBoss('walker'),
+  onBossTwo: () => enterBoss('flyer'),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -103,6 +105,18 @@ toys.hooks.blast = (center, radius, owner, damage) => {
 };
 const crates = new Crates(scene, world, toys, sound, level.props.crates);
 const whiteboard = new Whiteboard(scene, world, toys, level.props.whiteboard);
+const destruction = new Destruction({ scene, world, toys, pieces: level.pieces });
+let breakSound = 0;
+destruction.onBreak = (point, color, loud, quiet) => {
+  if (!quiet) toys.effects.explosion(point);
+  else toys.effects.pop(point);
+  match.scrap(point, [color], quiet ? 1 : 3, 0.16);
+  if (loud && breakSound <= 0) {
+    sound.boom(point);
+    breakSound = 0.15;
+  }
+};
+match.destruction = destruction;
 crates.onSmash = (center) => {
   armory.clearMarks(center, 0.9);
   toys.effects.clearNear(center, 0.9);
@@ -116,6 +130,10 @@ match.onStomp = (center, radius) => {
     inputs.pulse(0, 1, 200);
     inputs.pulse(1, 1, 200);
   }
+};
+match.onSmash = (center, radius) => {
+  crates.blast(center, radius);
+  toys.shove(center, radius, 3);
 };
 const bowling = new Bowling(scene, toys, level.props.lane, sound);
 toys.buttons[1].action = () => bowling.newGame();
@@ -237,7 +255,7 @@ function clearSpot(spot, radius, height) {
   return world.overlap(spot.clone().setY(spot.y + height), radius, new Vector3()) <= 0;
 }
 
-function enterBoss() {
+function enterBoss(variant) {
   if (dodge.active || volleyball.active) {
     dodge.stop();
     volleyball.leave();
@@ -246,26 +264,26 @@ function enterBoss() {
   armory.releaseAll();
   toys.releaseAll();
   armory.setDeathmatch(true, 'rifle');
+  destruction.restore();
   const start = level.spawn.clone();
-  const bossSpot = match.spawns
-    .filter((spot) => spot.distanceTo(start) > 18 && clearSpot(spot, 1.1, 1.3))
-    .sort((a, b) => a.distanceTo(start) - b.distanceTo(start))[0] || match.spawns[0];
+  const bossSpot = level.props.bossSpot.clone();
   const facing = Math.atan2(-(bossSpot.x - start.x), -(bossSpot.z - start.z));
   const back = new Vector3(Math.sin(facing), 0, Math.cos(facing));
   const across = new Vector3(back.z, 0, -back.x);
-  const allySpots = [[-1.6, 0.6], [1.6, 0.6], [-2.6, 1.8], [2.6, 1.8], [0, 2.2]].map(([side, behind]) => {
+  const allySpots = [[-1.6, 0.6], [1.6, 0.6], [-2.6, 1.8], [2.6, 1.8], [0, 2.2], [-3.6, 3.0], [3.6, 3.0], [-1.3, 3.4], [1.3, 3.4]].map(([side, behind]) => {
     const spot = start.clone().addScaledVector(across, side).addScaledVector(back, behind);
     return clearSpot(spot, 0.32, 0.35) ? spot : match.randomSpot();
   });
   placeAtSpawn(lastHandsLocal, start, facing);
   locomotion.toWorld(headLocal, headWorld);
-  match.startBoss(headWorld, start, allySpots, bossSpot);
+  match.startBoss(headWorld, start, allySpots, bossSpot, variant);
   armory.dropAhead('rifle', start.clone().addScaledVector(back, -0.6), facing);
   computer.draw();
 }
 
 function leaveBoss() {
   match.stop();
+  destruction.restore();
   armory.setDeathmatch(false);
   toys.releaseAll();
   placeAtSpawn(lastHandsLocal);
@@ -475,6 +493,8 @@ function play(dt, time, states, handsLocal, alive) {
     gym.teleport = null;
   }
   crates.update(dt, headWorld);
+  destruction.update();
+  breakSound -= dt;
   bowling.update(dt);
   const events = match.update(dt, headWorld, hands.map((hand) => hand && hand.position));
   shootingRange.update(dt);
