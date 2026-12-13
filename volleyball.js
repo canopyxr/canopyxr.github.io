@@ -17,6 +17,14 @@ const BLOCK_ZONE = 0.9;
 const ARM_REACH = 0.07;
 const BLOCK_CHANCE = 0.45;
 const EASY_PACE = 0.6;
+const DIVE_HEIGHT = 0.35;
+const DIVE_RANGE = 4.5;
+const DIVE_TIME = 0.45;
+const DIVE_RECOVER = 0.6;
+const DIVE_SPEED = 9;
+const DIVE_REACH = 1.05;
+const BOT_SPEED = 2.4;
+const RUN_SPEED = BOT_SPEED * 1.6;
 const RADIUS = 0.11;
 const GRAVITY = 9.8;
 const HAND_REACH = 0.12;
@@ -109,7 +117,8 @@ export class Volleyball {
       const count = team === 'blue' ? 2 : 3;
       for (let i = 0; i < count; i++) {
         const bot = new Bot(scene, `${team.toUpperCase()} ${i + 1}`, COLORS[team][i]);
-        this.bots.push({ bot, team, role: null, jumped: false });
+        bot.root.rotation.order = 'YXZ';
+        this.bots.push({ bot, team, role: null, dive: 0, recover: 0, diveDirection: new Vector3() });
       }
     }
     this.player = { team: 'blue', role: null };
@@ -278,6 +287,9 @@ export class Volleyball {
     for (const entry of this.bots) {
       entry.bot.position.copy(this.home(entry.team, entry.role));
       entry.bot.velocity.set(0, 0, 0);
+      entry.dive = 0;
+      entry.recover = 0;
+      entry.bot.root.rotation.x = 0;
     }
     this.velocity.set(0, 0, 0);
     this.ball.visible = true;
@@ -496,9 +508,14 @@ export class Volleyball {
     goal.x = Math.max(VOLLEY.x - COURT_HALF_WIDTH + 0.3, Math.min(VOLLEY.x + COURT_HALF_WIDTH - 0.3, goal.x));
     goal.z = VOLLEY.z + sign * Math.max(0.5, Math.min(COURT_HALF_LENGTH - 0.3, (goal.z - VOLLEY.z) * sign));
     if (bot.steer(goal) < 0.15) bot.desired.set(0, 0, 0);
-    if (role === 'libero' && incoming && wanted === 'libero') bot.desired.multiplyScalar(1.6);
+    const chasing = role === 'libero' && incoming && wanted === 'libero' && !playerHasIt;
+    if (chasing) {
+      bot.desired.multiplyScalar(1.6);
+      if (team === 'blue') this.maybeDive(entry);
+    }
+    const diving = this.steerDive(entry, dt);
     const to = this.ball.position.clone().sub(bot.position);
-    bot.yaw = Math.atan2(-to.x, -to.z);
+    if (!diving) bot.yaw = Math.atan2(-to.x, -to.z);
     bot.root.rotation.y = bot.yaw;
     if (role === 'striker' && attack && bot.grounded && Math.abs(to.x) < 1.2 && Math.abs(this.ball.position.z - VOLLEY.z) < 1.8
       && this.timeToHeight(this.contact(rival, 'striker').y) / this.pace < 0.3) {
@@ -509,7 +526,7 @@ export class Volleyball {
     }
     if (incoming && role === 'striker' && wanted === 'striker' && bot.grounded && this.velocity.y < 1.5) {
       const reachTop = bot.position.clone().setY(bot.position.y + 2.2);
-      if (Math.hypot(to.x, to.z) < 1.4 && this.ball.position.y > 2.3 && this.ball.position.y - reachTop.y < 1.2) {
+      if (Math.hypot(to.x, to.z) < 1.4 && this.ball.position.y > this.contact(team, 'striker').y - 0.3 && this.ball.position.y - reachTop.y < 1.2) {
         bot.velocity.y = 4.2;
         bot.grounded = false;
         bot.leaping = true;
@@ -523,11 +540,58 @@ export class Volleyball {
     if (this.serveLive && this.last?.team === team) return;
     const reachHeight = bot.grounded ? (role === 'libero' ? 0.9 : 1.9) : 2.3;
     const reach = bot.position.clone().setY(bot.position.y + reachHeight);
-    if (this.ball.position.distanceTo(reach) > BOT_REACH) return;
+    let reachLimit = BOT_REACH;
+    if (entry.dive > 0) {
+      reach.copy(bot.position).addScaledVector(entry.diveDirection, 0.55).setY(0.3);
+      reachLimit = DIVE_REACH;
+    }
+    if (this.ball.position.distanceTo(reach) > reachLimit) return;
     this.touch(entry, team);
     if (this.state !== 'play') return;
     this.roleAction(role, team, null);
     this.sound.thud(this.ball.position, 0.6);
+  }
+
+  maybeDive(entry) {
+    const { bot } = entry;
+    if (entry.dive > 0 || entry.recover > 0 || !bot.grounded) return;
+    const landing = this.predict(DIVE_HEIGHT);
+    const flat = landing.clone().sub(bot.position).setY(0);
+    const distance = flat.length();
+    const time = this.timeToHeight(DIVE_HEIGHT) / this.pace;
+    if (distance < 0.7 || distance > DIVE_RANGE || time > 0.9) return;
+    if (distance / RUN_SPEED < time) return;
+    entry.dive = DIVE_TIME;
+    entry.diveSpeed = Math.min(DIVE_SPEED, distance / Math.max(0.2, time) + 0.5);
+    entry.diveDirection.copy(flat).divideScalar(distance);
+    bot.yaw = Math.atan2(-flat.x, -flat.z);
+    bot.velocity.y = 1.6;
+    bot.grounded = false;
+    this.sound.swish(bot.position, 0.6);
+  }
+
+  steerDive(entry, dt) {
+    const { bot } = entry;
+    if (entry.dive > 0) {
+      entry.dive -= dt;
+      bot.desired.copy(entry.diveDirection).multiplyScalar(entry.diveSpeed / BOT_SPEED);
+      bot.velocity.x = entry.diveDirection.x * entry.diveSpeed;
+      bot.velocity.z = entry.diveDirection.z * entry.diveSpeed;
+      bot.root.rotation.x = Math.max(-1.35, bot.root.rotation.x - dt * 9);
+      if (entry.dive <= 0) {
+        entry.recover = DIVE_RECOVER;
+        this.sound.thud(bot.position, 0.7);
+      }
+      return true;
+    }
+    if (entry.recover > 0) {
+      entry.recover -= dt;
+      bot.desired.set(0, 0, 0);
+      bot.root.rotation.x = Math.min(0, bot.root.rotation.x + dt * 2.6);
+      return true;
+    }
+    bot.root.rotation.x = 0;
+    return false;
   }
 
   stepBall(dt) {

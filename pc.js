@@ -173,8 +173,9 @@ export class DeskControls {
     right.squeeze = this.grip ? 1 : 0;
     right.trigger = this.leftDown && held ? 1 : 0;
     if (this.grip) right.curl = FIST;
-    right.back = this.keys.has('KeyB');
-    left.thumb = this.keys.has('KeyX');
+    right.back = this.keys.has('KeyX');
+    left.thumb = this.keys.has('KeyC');
+    left.menu = this.keys.has('KeyB');
     return this.states;
   }
 }
