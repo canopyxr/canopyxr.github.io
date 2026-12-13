@@ -19,13 +19,19 @@ const PAGES = [
   { name: 'ANTENNA', list: ANTENNAS.map((antenna) => antenna.name), key: 'antenna', options: TIP_MODES, optionKey: 'tip', optionTitle: 'TIP LIGHT' },
   { name: 'EYES', list: EYE_COLORS.map((eye) => eye.name), key: 'eyes', options: EYE_SHAPES, optionKey: 'eyeShape', optionTitle: 'SHAPE' },
   { name: 'MATCH' },
+  { name: 'SPEED' },
 ];
-const MATCH_PAGE = PAGES.length - 1;
-const DEFAULT_LOOK = { r: 5, g: 5, b: 5, hat: 0, hatTint: 0, antenna: 1, tip: 0, eyes: 0, eyeShape: 0, difficulty: 1, bots: 5 };
+const MATCH_PAGE = 4;
+const SPEED_PAGE = 5;
+const DEFAULT_LOOK = { r: 5, g: 5, b: 5, hat: 0, hatTint: 0, antenna: 1, tip: 0, eyes: 0, eyeShape: 0, difficulty: 1, bots: 5, speed: 3 };
 const LIMITS = {
   r: 10, g: 10, b: 10, hat: HATS.length, hatTint: 3, antenna: ANTENNAS.length, tip: 3, eyes: EYE_COLORS.length, eyeShape: 3,
-  difficulty: DIFFICULTY.length, bots: MAX_BOTS + 1,
+  difficulty: DIFFICULTY.length, bots: MAX_BOTS + 1, speed: 10,
 };
+
+export function speedLimit(digit) {
+  return digit === 0 ? Infinity : 3.5 + digit;
+}
 const SCREEN_BG = '#0d140e';
 const SCREEN_INK = '#cfe8c4';
 const SCREEN_DIM = '#5f7559';
@@ -131,7 +137,7 @@ export class Computer {
       this.buttons.push({ mesh, bounds, action, held: false, cooldown: 0 });
     };
 
-    const pageKeys = [[-0.56, -0.04], [-0.56, 0.08], [0.56, -0.04], [0.56, 0.08], [-0.56, 0.19]];
+    const pageKeys = [[-0.56, -0.04], [-0.56, 0.08], [0.56, -0.04], [0.56, 0.08], [-0.56, 0.19], [0.56, 0.19]];
     PAGES.forEach((page, index) => {
       const [x, z] = pageKeys[index];
       addButton(page.name, x, z, 0.17, () => { this.page = index; });
@@ -155,6 +161,7 @@ export class Computer {
       this.change('difficulty', option);
       return;
     }
+    if (this.page === SPEED_PAGE) return;
     if (!page.list) {
       this.channel = option;
       return;
@@ -167,6 +174,10 @@ export class Computer {
     if (this.page === MATCH_PAGE) {
       if (digit === 0) this.onToggleMatch();
       else this.change('bots', digit);
+      return;
+    }
+    if (this.page === SPEED_PAGE) {
+      this.change('speed', digit);
       return;
     }
     this.change(page.list ? page.key : CHANNELS[this.channel].key, digit);
@@ -209,7 +220,7 @@ export class Computer {
     context.fillText('CanopyOS', 48, 30);
 
     context.font = `bold 26px ${FONT}`;
-    let tabX = 400;
+    let tabX = 340;
     PAGES.forEach((page, index) => {
       const active = index === this.page;
       const tabWidth = context.measureText(page.name).width + 24;
@@ -223,6 +234,7 @@ export class Computer {
     context.fillRect(48, 100, width - 96, 4);
 
     if (this.page === MATCH_PAGE) this.drawMatch(context);
+    else if (this.page === SPEED_PAGE) this.drawSpeed(context);
     else if (PAGES[this.page].list) this.drawList(context, PAGES[this.page]);
     else this.drawColor(context);
 
@@ -282,6 +294,27 @@ export class Computer {
     context.fillText(running ? 'MATCH RUNNING' : 'NO MATCH', 680, 126);
     context.fillStyle = SCREEN_INK;
     context.fillText(running ? '0  STOP' : '0  START', 680, 176);
+  }
+
+  drawSpeed(context) {
+    const digit = this.look.speed;
+    const limit = speedLimit(digit);
+    context.font = `bold 30px ${FONT}`;
+    context.fillStyle = SCREEN_INK;
+    context.fillText('TOP SPEED', 48, 126);
+    context.font = `bold 120px ${FONT}`;
+    context.fillText(limit === Infinity ? 'NONE' : limit.toFixed(1), 48, 170);
+    context.font = `bold 30px ${FONT}`;
+    context.fillStyle = SCREEN_DIM;
+    context.fillText(limit === Infinity ? '' : 'M/S', 400, 250);
+    context.fillText('1-9  SLOW TO FAST', 48, 320);
+    context.fillText('0    NO LIMIT', 48, 366);
+    context.fillText('3    NORMAL', 48, 412);
+    for (let i = 0; i < 10; i++) {
+      const lit = digit === 0 || (i + 1 <= digit);
+      context.fillStyle = lit ? (i < 6 ? '#6ee068' : '#f2c230') : '#26332a';
+      context.fillRect(620 + i * 34, 300 - i * 14, 26, 40 + i * 14);
+    }
   }
 
   drawList(context, page) {

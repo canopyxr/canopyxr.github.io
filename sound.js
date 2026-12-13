@@ -357,4 +357,141 @@ export class Sound {
     const notes = rising ? [660, 880] : [880, 520];
     notes.forEach((pitch, index) => this.ring(time + index * 0.09, this.master, pitch, 0.12, 0.18, 'triangle'));
   }
+  toyHit(kind, position, strength) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    const vary = 0.9 + Math.random() * 0.2;
+    if (kind === 'ball') {
+      this.ring(time, out, 180 * vary, 0.35 * strength, 0.1, 'sine', 0.6);
+      this.burst(time, out, { frequency: 900, type: 'lowpass', level: 0.6 * strength, decay: 0.05 });
+    } else if (kind === 'heavy') {
+      this.ring(time, out, 70 * vary, 0.6 * strength, 0.2, 'sine', 0.7);
+      this.burst(time, out, { frequency: 400, type: 'lowpass', level: 1.6 * strength, decay: 0.15 });
+    } else if (kind === 'pin') {
+      this.ring(time, out, 620 * vary, 0.25 * strength, 0.12, 'triangle', 0.85);
+      this.burst(time, out, { frequency: 2200, type: 'bandpass', q: 2, level: 0.7 * strength, decay: 0.06 });
+    } else if (kind === 'metal') {
+      this.ring(time, out, 1500 * vary, 0.15 * strength, 0.35);
+      this.ring(time, out, 2350 * vary, 0.1 * strength, 0.25);
+    } else if (kind === 'plastic') {
+      this.burst(time, out, { frequency: 2800 * vary, type: 'bandpass', q: 1.5, level: 0.7 * strength, decay: 0.04 });
+    } else {
+      this.ring(time, out, 300 * vary, 0.25 * strength, 0.07, 'triangle', 0.8);
+      this.burst(time, out, { frequency: 1500 * vary, type: 'bandpass', q: 2, level: 0.6 * strength, decay: 0.04 });
+    }
+  }
+
+  beep() {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    this.ring(time, this.master, 990, 0.08, 0.09, 'square');
+    this.ring(time + 0.1, this.master, 1320, 0.08, 0.12, 'square');
+  }
+
+  basket(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    this.burst(time, this.at(position), { frequency: 1800, type: 'bandpass', q: 0.6, level: 0.9, decay: 0.3, rate: 0.7 });
+  }
+
+  boom(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.burst(time, out, { frequency: 5000, type: 'highpass', level: 0.8, decay: 0.05 });
+    this.burst(time, out, { frequency: 500, type: 'lowpass', level: 3, decay: 0.7, rate: 0.35 });
+    this.ring(time, out, 60, 0.9, 0.5, 'sine', 0.4);
+  }
+
+  paintShot(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    this.burst(time, this.at(position), { frequency: 1200, type: 'bandpass', q: 1, level: 0.6, decay: 0.07, rate: 0.6 });
+  }
+
+  splat(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.burst(time, out, { frequency: 900, type: 'lowpass', level: 1.2, decay: 0.08 });
+    this.ring(time, out, 240, 0.12, 0.05, 'sine', 0.5);
+  }
+
+  punch(position, strength) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.ring(time, out, 110, 0.5 * strength, 0.12, 'triangle', 0.6);
+    this.ring(time, out, 1700 + Math.random() * 500, 0.12 * strength, 0.15);
+    this.burst(time, out, { frequency: 1400, type: 'bandpass', q: 1.5, level: 0.9 * strength, decay: 0.05 });
+  }
+
+  pop(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.burst(time, out, { frequency: 3000, type: 'highpass', level: 1, decay: 0.1 });
+    this.burst(time, out, { frequency: 800, type: 'lowpass', level: 2, decay: 0.25, rate: 0.5 });
+    this.ring(time, out, 900, 0.3, 0.25, 'square', 0.3);
+  }
+
+  loop(kind, position) {
+    if (!this.context) return { move() {}, pitch() {}, stop() {} };
+    const context = this.context;
+    const out = this.at(position);
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    gain.connect(out);
+    const sources = [];
+    let rated = null;
+    if (kind === 'hum') {
+      for (const [frequency, level] of [[180, 0.05], [361, 0.025]]) {
+        const tone = context.createOscillator();
+        tone.type = 'sawtooth';
+        tone.frequency.value = frequency;
+        const filter = context.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 900;
+        const part = context.createGain();
+        part.gain.value = level;
+        tone.connect(filter).connect(part).connect(gain);
+        sources.push(tone);
+      }
+      rated = sources;
+    } else {
+      const noise = context.createBufferSource();
+      noise.buffer = this.noise;
+      noise.loop = true;
+      const filter = context.createBiquadFilter();
+      filter.type = kind === 'fuse' ? 'highpass' : 'bandpass';
+      filter.frequency.value = kind === 'fuse' ? 4500 : 900;
+      filter.Q.value = 0.6;
+      const level = context.createGain();
+      level.gain.value = kind === 'fuse' ? 0.25 : 1.4;
+      noise.connect(filter).connect(level).connect(gain);
+      sources.push(noise);
+    }
+    const now = context.currentTime;
+    gain.gain.setTargetAtTime(1, now, 0.03);
+    for (const source of sources) source.start(now, kind === 'hum' ? 0 : Math.random());
+    const base = sources.map((source) => (source.frequency ? source.frequency.value : 1));
+    return {
+      move(point) {
+        const time = context.currentTime;
+        out.positionX.setValueAtTime(point.x, time);
+        out.positionY.setValueAtTime(point.y, time);
+        out.positionZ.setValueAtTime(point.z, time);
+      },
+      pitch(rate) {
+        if (!rated) return;
+        rated.forEach((tone, index) => tone.frequency.setTargetAtTime(base[index] * rate, context.currentTime, 0.05));
+      },
+      stop() {
+        const time = context.currentTime;
+        gain.gain.setTargetAtTime(0, time, 0.03);
+        for (const source of sources) source.stop(time + 0.2);
+      },
+    };
+  }
 }

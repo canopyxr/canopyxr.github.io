@@ -1,5 +1,5 @@
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3,
+  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3, Color,
 } from 'three';
 import { makeHit } from './physics.js';
 import { buildPistol } from './guns.js';
@@ -16,12 +16,6 @@ const joint = new MeshLambertMaterial({ color: 0x2c3034, flatShading: true });
 const plate = new MeshLambertMaterial({ color: 0xc3c8ca, flatShading: true });
 const glass = new MeshLambertMaterial({ color: 0x0d0f11 });
 const eyes = new MeshBasicMaterial({ color: 0xff2414 });
-
-const HITBOXES = [
-  { height: 1.025, radius: 0.12 },
-  { height: 0.72, radius: 0.19 },
-  { height: 0.3, radius: 0.17 },
-];
 
 function piece(parent, geometry, material, x, y, z) {
   const mesh = new Mesh(geometry, material);
@@ -46,52 +40,75 @@ function span(mesh, from, to) {
   mesh.quaternion.setFromUnitVectors(UP, direction.divideScalar(length));
 }
 
+const PARTS = {
+  head: { max: 40, center: new Vector3(0, 1.025, 0), radius: 0.12, share: 1 },
+  torso: { max: 100, center: new Vector3(0, 0.72, 0), radius: 0.19, share: 1 },
+  legs: { max: 40, center: new Vector3(0, 0.3, 0), radius: 0.17, share: 0.5 },
+  armL: { max: 30, center: new Vector3(-0.13, -0.14, -0.14), radius: 0.075, share: 0.5, arm: true },
+  armR: { max: 30, center: new Vector3(0.14, -0.12, -0.15), radius: 0.075, share: 0.5, arm: true },
+};
+const SCORCHED = new Color(0x231f1c);
+
 function buildBody(color) {
-  const shell = new MeshLambertMaterial({ color, flatShading: true });
+  const tint = () => new MeshLambertMaterial({ color, flatShading: true });
   const root = new Group();
+  const groups = {};
+  const materials = {};
+  for (const name of Object.keys(PARTS)) {
+    groups[name] = new Group();
+    materials[name] = tint();
+  }
 
-  piece(root, new BoxGeometry(0.2, 0.08, 0.12), joint, 0, 0.53, 0);
-  piece(root, new BoxGeometry(0.26, 0.32, 0.15), shell, 0, 0.72, 0);
-  piece(root, new BoxGeometry(0.17, 0.16, 0.02), plate, 0, 0.73, -0.085);
-  piece(root, new CylinderGeometry(0.04, 0.045, 0.06, 8), joint, 0, 0.91, 0);
-  piece(root, new BoxGeometry(0.18, 0.17, 0.18), shell, 0, 1.025, 0);
-  piece(root, new BoxGeometry(0.14, 0.05, 0.02), glass, 0, 1.04, -0.095);
-  for (const side of [-1, 1]) piece(root, new BoxGeometry(0.036, 0.018, 0.01), eyes, side * 0.035, 1.04, -0.104);
-  piece(root, new BoxGeometry(0.19, 0.016, 0.19), plate, 0, 1.118, 0);
-  piece(root, new CylinderGeometry(0.004, 0.004, 0.09, 5), joint, 0.045, 1.17, 0.03);
-  piece(root, new SphereGeometry(0.012, 8, 6), eyes, 0.045, 1.22, 0.03);
+  const torso = groups.torso;
+  root.add(torso);
+  piece(torso, new BoxGeometry(0.2, 0.08, 0.12), joint, 0, 0.53, 0);
+  piece(torso, new BoxGeometry(0.26, 0.32, 0.15), materials.torso, 0, 0.72, 0);
+  piece(torso, new BoxGeometry(0.17, 0.16, 0.02), plate, 0, 0.73, -0.085);
+  piece(torso, new CylinderGeometry(0.04, 0.045, 0.06, 8), joint, 0, 0.91, 0);
 
+  const head = groups.head;
+  root.add(head);
+  piece(head, new BoxGeometry(0.18, 0.17, 0.18), materials.head, 0, 1.025, 0);
+  piece(head, new BoxGeometry(0.14, 0.05, 0.02), glass, 0, 1.04, -0.095);
+  for (const side of [-1, 1]) piece(head, new BoxGeometry(0.036, 0.018, 0.01), eyes, side * 0.035, 1.04, -0.104);
+  piece(head, new BoxGeometry(0.19, 0.016, 0.19), plate, 0, 1.118, 0);
+  piece(head, new CylinderGeometry(0.004, 0.004, 0.09, 5), joint, 0.045, 1.17, 0.03);
+  piece(head, new SphereGeometry(0.012, 8, 6), eyes, 0.045, 1.22, 0.03);
+
+  root.add(groups.legs);
   const legs = [-1, 1].map((side) => {
     const thigh = new Group();
     thigh.position.set(side * 0.07, 0.5, 0);
-    piece(thigh, new BoxGeometry(0.07, 0.26, 0.08), shell, 0, -0.13, 0);
+    piece(thigh, new BoxGeometry(0.07, 0.26, 0.08), materials.legs, 0, -0.13, 0);
     const knee = new Group();
     knee.position.y = -0.26;
     piece(knee, new BoxGeometry(0.06, 0.22, 0.07), joint, 0, -0.11, 0);
-    piece(knee, new BoxGeometry(0.08, 0.04, 0.14), shell, 0, -0.2, -0.03);
+    piece(knee, new BoxGeometry(0.08, 0.04, 0.14), materials.legs, 0, -0.2, -0.03);
     thigh.add(knee);
-    root.add(thigh);
+    groups.legs.add(thigh);
     return { thigh, knee };
   });
 
   const aim = new Group();
   aim.position.set(0, 0.86, 0);
-  root.add(aim);
+  torso.add(aim);
   const shoulders = [new Vector3(-0.16, 0, 0.02), new Vector3(0.16, 0, 0.02)];
   const elbows = [new Vector3(-0.12, -0.15, -0.14), new Vector3(0.15, -0.12, -0.14)];
-  const hands = [new Vector3(0.0, -0.13, -0.29), new Vector3(0.06, -0.1, -0.32)];
-  for (let i = 0; i < 2; i++) {
+  const fists = [new Vector3(0.0, -0.13, -0.29), new Vector3(0.06, -0.1, -0.32)];
+  ['armL', 'armR'].forEach((name, i) => {
+    const arm = groups[name];
+    aim.add(arm);
     piece(aim, new SphereGeometry(0.035, 8, 6), joint, shoulders[i].x, shoulders[i].y, shoulders[i].z);
-    span(limb(aim, shell, 0.022), shoulders[i], elbows[i]);
-    piece(aim, new SphereGeometry(0.026, 8, 6), joint, elbows[i].x, elbows[i].y, elbows[i].z);
-    span(limb(aim, joint, 0.019), elbows[i], hands[i]);
-    piece(aim, new BoxGeometry(0.04, 0.05, 0.055), shell, hands[i].x, hands[i].y, hands[i].z);
-  }
+    span(limb(arm, materials[name], 0.022), shoulders[i], elbows[i]);
+    piece(arm, new SphereGeometry(0.026, 8, 6), joint, elbows[i].x, elbows[i].y, elbows[i].z);
+    span(limb(arm, joint, 0.019), elbows[i], fists[i]);
+    piece(arm, new BoxGeometry(0.04, 0.05, 0.055), materials[name], fists[i].x, fists[i].y, fists[i].z);
+  });
   const gun = buildPistol();
-  gun.group.position.copy(hands[1]).add(new Vector3(-0.012, 0.01, -0.012));
-  aim.add(gun.group);
+  gun.group.position.copy(fists[1]).add(new Vector3(-0.012, 0.01, -0.012));
+  groups.armR.add(gun.group);
 
-  return { root, shell, legs, aim, gun };
+  return { root, legs, aim, gun, groups, materials, fists };
 }
 
 export class Bot {
@@ -130,6 +147,81 @@ export class Bot {
     this.hit = makeHit();
     this.second = makeHit();
     this.desired = new Vector3();
+    this.parts = {};
+    for (const [name, spec] of Object.entries(PARTS)) {
+      this.parts[name] = { name, ...spec, hp: spec.max, attached: true, group: this.groups[name], material: this.materials[name], world: new Vector3() };
+    }
+    this.struckPart = null;
+    this.carriedBy = -1;
+    this.thrower = null;
+    this.punchTimer = 0;
+    this.sparkTimer = 0;
+    this.match = null;
+  }
+
+  get armed() {
+    return this.parts.armR.attached;
+  }
+
+  get limping() {
+    return !this.parts.legs.attached;
+  }
+
+  restore() {
+    for (const part of Object.values(this.parts)) {
+      part.hp = part.max;
+      part.attached = true;
+      part.group.visible = true;
+      part.material.color.set(this.color);
+      part.material.emissive.setScalar(0);
+    }
+    this.legs[0].knee.visible = true;
+    this.gun.group.visible = true;
+    this.carriedBy = -1;
+    this.thrower = null;
+  }
+
+  locate() {
+    this.root.updateMatrixWorld(true);
+    for (const part of Object.values(this.parts)) {
+      part.world.copy(part.center);
+      if (part.arm) this.aim.localToWorld(part.world);
+      else this.root.localToWorld(part.world);
+    }
+  }
+
+  nearestPart(point, reach) {
+    let best = null;
+    let bestGap = Infinity;
+    for (const part of Object.values(this.parts)) {
+      if (!part.attached) continue;
+      const gap = point.distanceTo(part.world) - part.radius - reach;
+      if (gap < 0 && gap < bestGap) {
+        best = part;
+        bestGap = gap;
+      }
+    }
+    return best;
+  }
+
+  hurt(name, amount) {
+    const part = this.parts[name];
+    this.health -= amount * part.share;
+    if (!part.attached) return null;
+    part.hp -= amount;
+    const wear = Math.min(1, Math.max(0, 1 - part.hp / part.max));
+    part.material.color.set(this.color).lerp(SCORCHED, wear * 0.65);
+    if (part.hp > 0) return null;
+    part.attached = false;
+    if (name === 'head') return 'pop';
+    if (name === 'legs') {
+      this.legs[0].knee.visible = false;
+      this.route = null;
+      return 'leg';
+    }
+    if (name === 'torso') return null;
+    part.group.visible = false;
+    return name === 'armR' ? 'disarm' : 'arm';
   }
 
   spawn(point) {
@@ -137,6 +229,7 @@ export class Bot {
     this.velocity.set(0, 0, 0);
     this.health = 100;
     this.alive = true;
+    this.restore();
     this.route = null;
     this.goal = null;
     this.target = null;
@@ -156,22 +249,30 @@ export class Bot {
     return this.point(1.025, target);
   }
 
+  grabPoint(target) {
+    return this.point(0.78, target);
+  }
+
   chest(target) {
     return this.point(0.72, target);
   }
 
   rayHit(origin, direction, limit) {
     let best = null;
+    this.struckPart = null;
     const offset = new Vector3();
-    for (const { height, radius } of HITBOXES) {
-      offset.copy(origin).sub(this.position);
-      offset.y -= height;
+    this.locate();
+    for (const part of Object.values(this.parts)) {
+      if (!part.attached) continue;
+      offset.copy(origin).sub(part.world);
       const along = offset.dot(direction);
-      const gap = offset.lengthSq() - radius * radius;
-      const disc = along * along - gap;
+      const disc = along * along - (offset.lengthSq() - part.radius * part.radius);
       if (disc < 0) continue;
       const t = -along - Math.sqrt(disc);
-      if (t >= 0 && t <= limit && (best === null || t < best)) best = t;
+      if (t >= 0 && t <= limit && (best === null || t < best)) {
+        best = t;
+        this.struckPart = part.name;
+      }
     }
     return best;
   }
@@ -188,10 +289,14 @@ export class Bot {
 
   contact(cast) {
     const into = this.velocity.dot(cast.normal);
+    if (this.thrower && into < -5 && this.match) {
+      this.match.slam(this, -into, cast.normal.y > 0.6 ? 'legs' : 'torso');
+    }
     if (into < 0) this.velocity.addScaledVector(cast.normal, -into);
     if (cast.normal.y > 0.6) {
       this.grounded = true;
       this.leaping = false;
+      this.thrower = null;
       if (cast.surface === 'bounce') {
         this.velocity.y = BOUNCE;
         this.grounded = false;
@@ -204,8 +309,9 @@ export class Bot {
     const { velocity } = this;
     if (this.grounded && !this.leaping) {
       const blend = Math.min(1, dt * 10);
-      velocity.x += (this.desired.x * SPEED - velocity.x) * blend;
-      velocity.z += (this.desired.z * SPEED - velocity.z) * blend;
+      const speed = this.limping ? SPEED * 0.45 : SPEED;
+      velocity.x += (this.desired.x * speed - velocity.x) * blend;
+      velocity.z += (this.desired.z * speed - velocity.z) * blend;
     }
     velocity.y -= GRAVITY * dt;
     const start = this.position.clone();
@@ -235,21 +341,29 @@ export class Bot {
 
   update(dt, match) {
     if (!this.alive) return;
+    this.match = match;
     const { world } = match;
+    this.smoulder(dt, match);
+    if (this.carriedBy >= 0) {
+      this.animate(dt);
+      return;
+    }
     this.thinkTimer -= dt;
     if (this.thinkTimer <= 0) {
       this.thinkTimer = 0.25;
       const choice = match.pickTarget(this);
       this.target = choice.actor;
       this.visible = choice.visible;
-      if (!this.route && this.grounded && Math.random() < 0.006 && this.position.distanceTo(match.parkour.stumps[0]) < 26) {
+      if (!this.route && !this.limping && this.grounded && Math.random() < 0.006 && this.position.distanceTo(match.parkour.stumps[0]) < 26) {
         this.route = { stage: -1, perch: 0 };
       }
     }
 
     this.desired.set(0, 0, 0);
+    const brawling = !this.armed && this.parts.armL.attached;
     if (this.route) this.followRoute(dt, match);
-    else if (this.target && this.visible) this.fight(dt);
+    else if (this.target && this.visible && brawling) this.brawl();
+    else if (this.target && this.visible && this.armed) this.fight(dt);
     else this.roam(match);
 
     this.move(dt, world);
@@ -274,10 +388,24 @@ export class Bot {
     if (this.desired.lengthSq() > 1e-4) this.desired.normalize();
   }
 
+  brawl() {
+    if (this.steer(this.target.position) < 0.7) this.desired.set(0, 0, 0);
+  }
+
+  smoulder(dt, match) {
+    this.sparkTimer -= dt;
+    if (this.sparkTimer > 0) return;
+    this.sparkTimer = 0.25 + Math.random() * 0.3;
+    this.locate();
+    for (const part of Object.values(this.parts)) {
+      if (part.hp < part.max * 0.5 && Math.random() < 0.6) match.effects?.spark(part.world, 2, 1.2);
+    }
+  }
+
   roam(match) {
     if (!this.goal) {
       const stumps = match.parkour.stumps;
-      if (Math.random() < 0.4 && this.position.distanceTo(stumps[0]) < 30) {
+      if (!this.limping && Math.random() < 0.4 && this.position.distanceTo(stumps[0]) < 30) {
         this.route = { stage: -1, perch: 0 };
         return;
       }
@@ -331,7 +459,7 @@ export class Bot {
     this.lastSpot.copy(this.position);
     const trying = this.desired.lengthSq() > 0.25 && !this.route;
     if (!trying || moved > 0.4 || !this.grounded) return;
-    if (Math.random() < 0.6) {
+    if (!this.limping && Math.random() < 0.6) {
       this.jumpTo(this.position.clone().addScaledVector(this.desired, 1.2).add(new Vector3(0, 1.2, 0)));
     } else {
       this.goal = match.randomSpot();
@@ -359,7 +487,17 @@ export class Bot {
 
     this.reloadTimer -= dt;
     this.muzzleTime -= dt;
+    this.punchTimer -= dt;
     this.gun.burst.visible = this.muzzleTime > 0;
+    if (!this.armed) {
+      if (target && this.parts.armL.attached && this.punchTimer <= 0 && target.position.distanceTo(this.position) < 1) {
+        this.punchTimer = 0.9;
+        this.groups.armL.position.z = -0.08;
+        match.punchedBy(this, target);
+      }
+      this.groups.armL.position.z *= 0.85;
+      return;
+    }
     if (!target || Math.abs(turn) > 0.3 || this.reloadTimer > 0) return;
     this.fireTimer -= dt;
     if (this.fireTimer > 0) return;
@@ -384,8 +522,9 @@ export class Bot {
   animate(dt) {
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
     this.flash -= dt;
-    this.shell.emissive.setScalar(this.flash > 0 ? 0.6 : 0);
-    if (!this.grounded) {
+    for (const part of Object.values(this.parts)) part.material.emissive.setScalar(this.flash > 0 ? 0.6 : 0);
+    this.root.rotation.z = this.limping && this.grounded ? Math.sin(this.walkPhase) * 0.12 - 0.08 : 0;
+    if (!this.grounded || this.carriedBy >= 0) {
       for (const leg of this.legs) {
         leg.thigh.rotation.x = 0.55;
         leg.knee.rotation.x = -1;

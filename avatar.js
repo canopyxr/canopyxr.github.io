@@ -17,6 +17,7 @@ const brass = new MeshLambertMaterial({ color: 0xc89a3e, flatShading: true });
 const GLOW_OFF = new Color(0x2a2d30);
 
 const UP = new Vector3(0, 1, 0);
+const WRIST = new Vector3(0, 0, 0.073);
 const scratch = new Vector3();
 const forward = new Vector3();
 const headUp = new Vector3();
@@ -256,7 +257,8 @@ export class Avatar {
       arm.hand.group.position.copy(handPositions[i]);
       arm.hand.group.quaternion.copy(handQuaternions[i]);
       bend(arm.hand, curls[i], dt);
-      this.solveArm(arm, shoulder, handPositions[i]);
+      const wrist = WRIST.clone().applyQuaternion(handQuaternions[i]).add(handPositions[i]);
+      this.solveArm(arm, shoulder, wrist);
     }
     this.root.updateMatrixWorld(true);
   }

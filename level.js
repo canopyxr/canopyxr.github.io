@@ -1,7 +1,7 @@
 import {
   Mesh, Group, BoxGeometry, CylinderGeometry, IcosahedronGeometry, PlaneGeometry, CircleGeometry,
   ConeGeometry, MeshLambertMaterial, MeshBasicMaterial, InstancedMesh, Object3D, Color,
-  Vector3, Quaternion, Euler, BufferAttribute, Box3, DoubleSide,
+  Vector3, Quaternion, Euler, BufferAttribute, Box3, DoubleSide, TorusGeometry,
 } from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { BoxCollider, CylinderCollider } from './physics.js';
@@ -35,6 +35,10 @@ const PADS = [[4.6, 5], [2.8, -10.6], [-4, -9.5], [13, -11], [21, 2], [-20, 14]]
 const ICE = { x: 7.5, z: 13.5, width: 6, depth: 4 };
 const POOL = { x: -9.5, z: 3.5, width: 5, depth: 4.5, wall: 1.3, water: 1.15 };
 const RACK = { x: -4.5, z: 0.75 };
+const TABLE = { x: -3.8, z: 3.15, width: 2.4, depth: 0.9, top: 0.5 };
+const BARREL = { x: -5.6, z: 0.7, radius: 0.2, height: 0.5 };
+const LANE = { x: -1.5, z: 18, length: 10, width: 1.1 };
+const HOOP = { tree: 10, z: 8.5, trunk: 0.65, rim: 1.75 };
 const VINES = [
   { anchor: new Vector3(8, 8.4, 7), length: 7.1 },
   { anchor: new Vector3(-8.2, 7.9, 6.6), length: 6.6 },
@@ -43,6 +47,9 @@ const VINES = [
 function crowded(x, z) {
   if (Math.hypot(x, z - 3) < 2.2 || Math.hypot(x + 2.6, z - 0.9) < 1.2 || Math.hypot(x - RACK.x, z - RACK.z) < 1) return true;
   if (PADS.some(([px, pz]) => Math.hypot(x - px, z - pz) < 1.1)) return true;
+  if (Math.abs(x - TABLE.x) < TABLE.width / 2 + 0.3 && Math.abs(z - TABLE.z) < TABLE.depth / 2 + 0.3) return true;
+  if (Math.abs(x - LANE.x) < LANE.length / 2 + 0.8 && Math.abs(z - LANE.z) < LANE.width / 2 + 0.4) return true;
+  if (Math.hypot(x - BARREL.x, z - BARREL.z) < 0.5) return true;
   if (Math.abs(x - ICE.x) < ICE.width / 2 + 0.2 && Math.abs(z - ICE.z) < ICE.depth / 2 + 0.2) return true;
   return Math.abs(x - POOL.x) < POOL.width / 2 + 0.6 && Math.abs(z - POOL.z) < POOL.depth / 2 + 0.6;
 }
@@ -246,7 +253,7 @@ export function buildLevel(scene, world) {
   }
 
   const rocks = [
-    [-4, 3, 2.2, 1.4, 1.8, 0.3], [-5, -1.2, 1.4, 0.9, 1.2, 1.1], [12, -2, 3, 2.2, 2.4, 0.7],
+    [-5, -1.2, 1.4, 0.9, 1.2, 1.1], [12, -2, 3, 2.2, 2.4, 0.7],
     [-12, -2, 2.4, 1.6, 3, 2.4], [-13, 13, 3.2, 2.6, 2.6, 0.4], [3, 12, 2.6, 1.2, 1.6, 1.9],
   ];
   for (const [x, z, width, height, depth, turn] of rocks) {
@@ -349,14 +356,77 @@ export function buildLevel(scene, world) {
     new Vector3(POOL.x + basin.x, POOL.water, POOL.z + basin.z),
   );
 
+  const top = TABLE.top;
+  box(TABLE.x, top - 0.03, TABLE.z, TABLE.width, 0.06, TABLE.depth, palette.plank);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      box(TABLE.x + sx * (TABLE.width / 2 - 0.08), (top - 0.06) / 2, TABLE.z + sz * (TABLE.depth / 2 - 0.08), 0.06, top - 0.06, 0.06, palette.wood);
+    }
+  }
+  shadow(TABLE.x, TABLE.z, 1.4, 0.2);
+
+  const barrelWood = new MeshLambertMaterial({ color: palette.wood, flatShading: true, side: DoubleSide });
+  const barrel = new Mesh(new CylinderGeometry(BARREL.radius, BARREL.radius * 0.9, BARREL.height, 14, 1, true), barrelWood);
+  barrel.position.set(BARREL.x, BARREL.height / 2, BARREL.z);
+  const barrelFloor = new Mesh(new CylinderGeometry(BARREL.radius * 0.9, BARREL.radius * 0.9, 0.02, 14), lambert(palette.barkDark));
+  barrelFloor.position.set(BARREL.x, 0.25, BARREL.z);
+  for (const height of [0.08, 0.42]) {
+    const hoop = new Mesh(new CylinderGeometry(BARREL.radius + 0.006, BARREL.radius + 0.006, 0.03, 14, 1, true), new MeshLambertMaterial({ color: 0x3a3d40, side: DoubleSide }));
+    hoop.position.set(BARREL.x, height, BARREL.z);
+    level.add(hoop);
+  }
+  level.add(barrel, barrelFloor);
+  world.add(new CylinderCollider(BARREL.x, BARREL.z, 0, BARREL.height, BARREL.radius, 'wood'));
+  shadow(BARREL.x, BARREL.z, 0.35, 0.22);
+
+  box(LANE.x, 0.01, LANE.z, LANE.length, 0.02, LANE.width, palette.plank, undefined, 'wood');
+  box(LANE.x - LANE.length / 2 - 0.2, 0.3, LANE.z, 0.2, 0.6, LANE.width + 0.3, palette.wood);
+  box(LANE.x + LANE.length / 2 - 0.3, 0.17, LANE.z - 0.95, 0.4, 0.34, 0.4, palette.wood);
+  box(LANE.x + LANE.length / 2 + 0.1, 0.4, LANE.z + 0.95, 0.12, 0.8, 0.12, palette.rockDark);
+  const pins = [];
+  for (let row = 0; row < 4; row++) {
+    for (let spot = 0; spot <= row; spot++) {
+      pins.push(new Vector3(LANE.x - LANE.length / 2 + 1.6 - row * 0.26, 0.02, LANE.z + (spot - row / 2) * 0.3));
+    }
+  }
+
+  const boardX = HOOP.tree - HOOP.trunk - 0.13;
+  box(boardX, HOOP.rim + 0.17, HOOP.z, 0.03, 0.45, 0.6, 0xf2f2f2, undefined, 'wood');
+  box(boardX + 0.07, HOOP.rim + 0.17, HOOP.z, 0.12, 0.08, 0.08, palette.rockDark);
+  const rimCenter = new Vector3(boardX - 0.24, HOOP.rim, HOOP.z);
+  const rim = new Mesh(new TorusGeometry(0.2, 0.01, 6, 20), lambert(0xd8541e));
+  rim.rotation.x = Math.PI / 2;
+  rim.position.copy(rimCenter);
+  const rimArm = new Mesh(new BoxGeometry(0.05, 0.015, 0.04), lambert(0xd8541e));
+  rimArm.position.set(boardX - 0.035, HOOP.rim, HOOP.z);
+  const net = new Mesh(new CylinderGeometry(0.2, 0.13, 0.24, 12, 3, true), new MeshBasicMaterial({ color: 0xf4f4f0, wireframe: true, transparent: true, opacity: 0.7 }));
+  net.position.set(rimCenter.x, HOOP.rim - 0.125, HOOP.z);
+  level.add(rim, rimArm, net);
+  const lineColor = lambert(0xd8541e);
+  for (const [dy, dz, h, d] of [[0.02, 0, 0.012, 0.22], [0.18, 0, 0.012, 0.22], [0.1, -0.104, 0.172, 0.012], [0.1, 0.104, 0.172, 0.012]]) {
+    const line = new Mesh(new BoxGeometry(0.004, h, d), lineColor);
+    line.position.set(boardX - 0.017, HOOP.rim + dy, HOOP.z + dz);
+    level.add(line);
+  }
+
   const perches = trees.map((tree) => new Vector3(tree.x, tree.height + 1, tree.z));
+  const props = {
+    table: { center: new Vector3(TABLE.x, TABLE.top, TABLE.z), width: TABLE.width, depth: TABLE.depth },
+    barrel: new Vector3(BARREL.x, 0.26, BARREL.z),
+    lane: {
+      pins,
+      ball: new Vector3(LANE.x + LANE.length / 2 - 0.3, 0.34, LANE.z - 0.95),
+      button: new Vector3(LANE.x + LANE.length / 2 + 0.1, 0.8, LANE.z + 0.95),
+    },
+    hoop: { rim: rimCenter, radius: 0.2, board: new Vector3(boardX, HOOP.rim + 0.17, HOOP.z), balls: [new Vector3(8.2, 0.12, 7.4), new Vector3(8.7, 0.12, 7.0)] },
+  };
   const spawns = SPAWNS.map(([x, z]) => new Vector3(x, 0, z));
   const parkour = {
     stumps: steps.map(([x, z, , top]) => new Vector3(x, top, z)),
     deck: new Vector3(1.2, deckY + 0.11, -10.4),
     exit: new Vector3(1.2, deckY + 0.11, -9.6),
   };
-  return { spawn: new Vector3(0, 0, 3.4), spawnYaw: 0, perches, rackSlots, pool, vines: VINES, spawns, parkour };
+  return { spawn: new Vector3(0, 0, 3.4), spawnYaw: 0, perches, rackSlots, pool, vines: VINES, spawns, parkour, props };
 }
 
 export const SKY = palette.sky;

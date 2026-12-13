@@ -86,6 +86,10 @@ export class Deathmatch {
     this.feed = '';
     this.feedTimer = 0;
     this.events = { died: false, respawn: null, hurt: false };
+    this.effects = null;
+    this.carried = [null, null];
+    this.punched = [new Map(), new Map()];
+    this.time = 0;
 
     this.tracers = [];
     const tracerShape = new CylinderGeometry(0.004, 0.004, 1, 4);
@@ -129,6 +133,11 @@ export class Deathmatch {
     this.hudKey = '';
   }
 
+  revive(bot) {
+    for (const part of Object.values(bot.parts)) this.effects?.clearFrom(part.group);
+    bot.spawn(this.farSpot());
+  }
+
   get botDamage() {
     return this.skill.damage;
   }
@@ -143,7 +152,7 @@ export class Deathmatch {
     const joining = this.allBots.slice(this.bots.length, bots);
     this.bots = this.allBots.slice(0, bots);
     this.actors = [this.player, ...this.bots];
-    if (this.active) for (const bot of joining) bot.spawn(this.farSpot());
+    if (this.active) for (const bot of joining) this.revive(bot);
   }
 
   toggle(head) {
@@ -160,7 +169,7 @@ export class Deathmatch {
     }
     this.player.health = 100;
     this.player.alive = true;
-    for (const bot of this.bots) bot.spawn(this.farSpot());
+    for (const bot of this.bots) this.revive(bot);
     this.hud.visible = true;
     this.strap.visible = true;
     this.announce('DEATHMATCH');
@@ -169,6 +178,7 @@ export class Deathmatch {
 
   stop() {
     this.active = false;
+    this.carried = [null, null];
     for (const bot of this.allBots) {
       bot.alive = false;
       bot.root.visible = false;
@@ -251,7 +261,7 @@ export class Deathmatch {
       if (!struck && wall.hit) this.armory.strike(wall, true);
     }
     if (struck) {
-      this.damage(struck, damage, shooter, end);
+      this.damage(struck, damage, shooter, end, struck === this.player ? null : struck.struckPart);
       return end;
     }
     return null;
@@ -279,34 +289,204 @@ export class Deathmatch {
     slot.life = 0.06;
   }
 
-  damage(actor, amount, attacker, point) {
+  damage(actor, amount, attacker, point, part = 'torso') {
     if (!actor.alive) return;
-    actor.health -= amount;
     if (actor === this.player) {
+      actor.health -= amount;
       actor.sinceHurt = 0;
       this.hurtFlash = 0.35;
       this.sound.hurt();
       this.events.hurt = true;
-    } else {
-      actor.flash = 0.08;
-      if (attacker === this.player) this.sound.clink(point, 0.8);
+      if (actor.health <= 0) this.kill(actor, attacker);
+      return;
+    }
+    actor.flash = 0.08;
+    if (attacker === this.player && point) this.sound.clink(point, 0.8);
+    const outcome = actor.hurt(part || 'torso', amount);
+    if (outcome) this.dismember(actor, outcome, point);
+    if (outcome === 'pop') {
+      this.kill(actor, attacker, 'POPPED');
+      return;
     }
     if (actor.health <= 0) this.kill(actor, attacker);
   }
 
-  kill(actor, attacker) {
+  dismember(bot, outcome, point) {
+    const part = { pop: 'head', disarm: 'armR', arm: 'armL', leg: 'legs' }[outcome];
+    const where = bot.parts[part].world.clone();
+    const away = point ? where.clone().sub(point).setY(0) : new Vector3();
+    if (away.lengthSq() > 1e-6) away.normalize();
+    this.effects?.spark(where, 14, 4);
+    if (outcome === 'pop') {
+      this.sound.pop(where);
+      this.scatter(bot.groups.head, where, away.multiplyScalar(1.5).add(new Vector3(0, 4.5, 0)));
+      return;
+    }
+    this.sound.thud(where, 0.7);
+    if (outcome === 'leg') {
+      this.scatter(bot.legs[0].knee, where.clone().setY(bot.position.y + 0.15), away.multiplyScalar(1.5).add(new Vector3(0, 1.5, 0)));
+      return;
+    }
+    if (outcome === 'disarm') bot.gun.group.visible = false;
+    this.scatter(bot.groups[part], where, away.multiplyScalar(2).add(new Vector3(0, 2, 0)));
+  }
+
+  scatter(object, at, velocity) {
+    object.updateMatrixWorld(true);
+    const copy = object.clone();
+    copy.visible = true;
+    const turn = object.getWorldQuaternion(new Quaternion());
+    const origin = object.getWorldPosition(new Vector3());
+    copy.position.copy(at);
+    copy.quaternion.copy(turn);
+    for (const child of copy.children) child.position.add(origin.clone().sub(at).applyQuaternion(turn.clone().invert()));
+    this.scene.add(copy);
+    this.debris.push({
+      mesh: copy,
+      velocity: velocity.clone(),
+      spin: new Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4),
+      life: RESPAWN_DELAY + 1,
+      radius: 0.07,
+      hit: makeHit(),
+    });
+  }
+
+  reachable(bot, point, reach) {
+    if (!bot.alive || bot.carriedBy >= 0 || point.distanceTo(bot.position) > 2) return null;
+    bot.locate();
+    return bot.nearestPart(point, reach);
+  }
+
+  punch(point, velocity, side, multiplier = 1, reach = 0.05) {
+    if (!this.active || !this.player.alive) return 0;
+    for (const bot of this.bots) {
+      const part = this.reachable(bot, point, reach);
+      if (!part) continue;
+      const speed = velocity.clone().sub(bot.velocity).length();
+      const last = this.punched[side].get(bot) ?? -1;
+      if (speed < 2 || this.time - last < 0.35) continue;
+      this.punched[side].set(bot, this.time);
+      const amount = Math.min(25, (speed - 1) * 10) * multiplier;
+      const push = velocity.clone().setY(0);
+      if (push.lengthSq() > 1e-6) bot.velocity.addScaledVector(push.normalize(), Math.min(3, speed * 0.35));
+      this.sound.punch(point, Math.min(1, speed / 5));
+      this.effects?.spark(point, 4, 2);
+      this.damage(bot, amount, this.player, null, part.name);
+      return Math.min(1, speed / 5);
+    }
+    return 0;
+  }
+
+  punchedBy(bot, target) {
+    const point = target.chest(new Vector3());
+    this.sound.punch(point, 0.7);
+    this.damage(target, 10, bot, null, 'torso');
+  }
+
+  slam(bot, speed, part) {
+    const amount = (speed - 4) * 9;
+    this.sound.thud(bot.chest(new Vector3()), Math.min(1, speed / 10));
+    this.effects?.spark(bot.chest(new Vector3()), 6, 3);
+    this.damage(bot, amount, bot.thrower, null, part);
+  }
+
+  explode(center, radius) {
+    if (!this.active) return;
+    for (const actor of this.actors) {
+      if (!actor.alive) continue;
+      const distance = actor.chest(new Vector3()).distanceTo(center);
+      if (distance > radius) continue;
+      const falloff = 1 - distance / radius;
+      if (actor !== this.player) {
+        const push = actor.position.clone().sub(center).setY(0);
+        if (push.lengthSq() > 1e-6) push.normalize();
+        actor.velocity.addScaledVector(push, 6 * falloff);
+        actor.velocity.y += 4 * falloff;
+        actor.leaping = true;
+        actor.grounded = false;
+      }
+      this.damage(actor, (actor === this.player ? 60 : 95) * falloff, this.player, null, 'torso');
+    }
+  }
+
+  hitByToy(item, speed) {
+    if (!this.active) return false;
+    const point = item.mesh.position;
+    for (const bot of this.bots) {
+      const part = this.reachable(bot, point, 0.08);
+      if (!part) continue;
+      const amount = Math.min(40, speed * item.body.mass * 3);
+      this.sound.punch(point, Math.min(1, amount / 30));
+      this.damage(bot, amount, this.player, null, part.name);
+      return true;
+    }
+    return false;
+  }
+
+  paintProbe(origin, direction, limit) {
+    if (!this.active) return null;
+    let found = null;
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      const t = bot.rayHit(origin, direction, found ? found.distance : limit);
+      if (t !== null) found = { distance: t, parent: bot.parts[bot.struckPart].group };
+    }
+    return found;
+  }
+
+  grabBot(side, point) {
+    if (!this.active || !this.player.alive) return false;
+    for (const bot of this.bots) {
+      if (!bot.alive || bot.carriedBy >= 0) continue;
+      if (bot.grabPoint(new Vector3()).distanceTo(point) > 0.35) continue;
+      bot.carriedBy = side;
+      bot.route = null;
+      bot.leaping = true;
+      this.carried[side] = bot;
+      return true;
+    }
+    return false;
+  }
+
+  carry(side, point, velocity) {
+    const bot = this.carried[side];
+    if (!bot) return false;
+    if (!bot.alive) {
+      this.carried[side] = null;
+      return false;
+    }
+    bot.position.copy(point).y -= 0.78;
+    bot.velocity.copy(velocity);
+    return true;
+  }
+
+  dropBot(side, velocity) {
+    const bot = this.carried[side];
+    if (!bot) return;
+    this.carried[side] = null;
+    bot.carriedBy = -1;
+    bot.velocity.copy(velocity).multiplyScalar(1.2);
+    bot.thrower = this.player;
+    bot.leaping = true;
+    bot.grounded = false;
+  }
+
+  kill(actor, attacker, how) {
     if (!actor.alive) return;
     actor.alive = false;
     actor.health = 0;
     actor.deaths += 1;
     actor.respawnTimer = RESPAWN_DELAY;
     if (attacker && attacker !== actor) attacker.kills += 1;
-    this.announce(attacker ? `${attacker.name} > ${actor.name}` : `${actor.name} FELL`);
+    const verb = how ? ` ${how} ` : ' > ';
+    this.announce(attacker ? `${attacker.name}${verb}${actor.name}` : `${actor.name} FELL`);
     if (attacker === this.player) this.sound.chime(true);
     if (actor === this.player) {
       this.events.died = true;
       return;
     }
+    if (actor.carriedBy >= 0) this.carried[actor.carriedBy] = null;
+    actor.carriedBy = -1;
     actor.root.visible = false;
     this.sound.thud(actor.chest(new Vector3()), 1);
     this.burst(actor);
@@ -339,6 +519,7 @@ export class Deathmatch {
     this.events.respawn = null;
     this.events.hurt = false;
     if (!this.active) return this.events;
+    this.time += dt;
     const { player } = this;
 
     if (player.alive) {
@@ -359,7 +540,7 @@ export class Deathmatch {
         bot.update(dt, this);
       } else {
         bot.respawnTimer -= dt;
-        if (bot.respawnTimer <= 0) bot.spawn(this.farSpot());
+        if (bot.respawnTimer <= 0) this.revive(bot);
       }
     }
 
@@ -394,7 +575,7 @@ export class Deathmatch {
       }
       chunk.velocity.y -= GRAVITY * dt;
       const step = chunk.velocity.clone().multiplyScalar(dt);
-      const cast = this.world.sweep(chunk.mesh.position, step, 0.045, chunk.hit);
+      const cast = this.world.sweep(chunk.mesh.position, step, chunk.radius ?? 0.045, chunk.hit);
       chunk.mesh.position.copy(cast.position);
       if (cast.hit) {
         chunk.velocity.addScaledVector(cast.normal, -1.4 * chunk.velocity.dot(cast.normal)).multiplyScalar(0.5);

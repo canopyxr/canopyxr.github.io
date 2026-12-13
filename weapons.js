@@ -45,6 +45,7 @@ const sparkMaterial = new MeshBasicMaterial({ color: 0xffb040 });
 const beamMaterial = new MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.6, depthWrite: false });
 const dotMaterial = new MeshBasicMaterial({ color: 0xff3a24 });
 const LASER_RANGE = 60;
+const DESPAWN_AFTER = 10;
 const holeMaterial = new MeshBasicMaterial({
   color: 0x141210, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
 });
@@ -278,8 +279,24 @@ export class Armory {
     this.scene.attach(item.group);
     item.loose = new Loose(item.group, item.radius, item.rest, this.bounce);
     item.loose.launch(velocity, spin);
+    item.age = 0;
     list.push(item);
-    while (list.length > limit) this.scene.remove(list.shift().group);
+    while (list.length > limit) this.discard(list.shift());
+  }
+
+  discard(item) {
+    this.scene.remove(item.group);
+    item.group.traverse((part) => part.geometry?.dispose());
+  }
+
+  expire(list, dt) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      item.age += dt;
+      if (item.age < DESPAWN_AFTER) continue;
+      list.splice(i, 1);
+      this.discard(item);
+    }
   }
 
   randomSpin(amount) {
@@ -630,7 +647,7 @@ export class Armory {
   setDeathmatch(on) {
     this.deathmatch = on;
     this.releaseAll();
-    for (const mag of this.looseMags) this.scene.remove(mag.group);
+    for (const mag of this.looseMags) this.discard(mag);
     this.looseMags.length = 0;
     for (const gun of this.guns) {
       gun.group.visible = !on || gun.kind === 'pistol';
@@ -753,6 +770,8 @@ export class Armory {
   stepDebris(dt) {
     for (const mag of this.looseMags) mag.loose?.step(this.world, dt);
     for (const casing of this.casings) casing.loose.step(this.world, dt);
+    this.expire(this.looseMags, dt);
+    this.expire(this.casings, dt);
     for (const piece of this.sparks) {
       if (piece.life <= 0) continue;
       piece.life -= dt;

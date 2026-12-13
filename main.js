@@ -3,20 +3,22 @@ import {
   Vector3, Quaternion,
 } from 'three';
 import { PhysicsWorld } from './physics.js';
-import { Locomotion } from './locomotion.js';
+import { Locomotion, settings } from './locomotion.js';
 import { Avatar, HIDDEN_IN_FIRST_PERSON, REST_CURL } from './avatar.js';
 import { buildLevel, SKY } from './level.js';
-import { Computer } from './computer.js';
+import { Computer, speedLimit } from './computer.js';
 import { Sound } from './sound.js';
 import { Armory } from './weapons.js';
 import { Vines } from './vines.js';
 import { Inputs } from './input.js';
 import { Deathmatch } from './match.js';
+import { ToyBox } from './toys.js';
 
 const UP = new Vector3(0, 1, 0);
 const SNAP_TURN = Math.PI / 4;
 const UNDERWATER = 0x1f5f73;
 const HOLD_VINE = { thumb: 0.9, index: 1, grip: 1 };
+const HOLD_BOT = { thumb: 0.9, index: 1, grip: 1 };
 
 const stage = document.getElementById('stage');
 const enterButton = document.getElementById('enter');
@@ -60,10 +62,22 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onLook: (look) => {
     avatar.applyLook(look);
     match.configure(look);
+    settings.maxJumpSpeed = speedLimit(look.speed);
   },
   onToggleMatch: () => toggleMatch(),
   matchRunning: () => match.active,
 });
+const toys = new ToyBox({ scene, world, sound, props: level.props });
+match.effects = toys.effects;
+toys.hooks.strike = (item, speed) => match.hitByToy(item, speed);
+toys.hooks.paint = (origin, direction, limit) => match.paintProbe(origin, direction, limit);
+toys.hooks.blast = (center, radius) => {
+  match.explode(center, radius);
+  if (headWorld.distanceTo(center) < radius + 1) {
+    inputs.pulse(0, 0.8, 120);
+    inputs.pulse(1, 0.8, 120);
+  }
+};
 armory.hitScan = (origin, direction, range, damage) => (match.active ? match.shoot(origin, direction, match.player, damage, range) : null);
 armory.probe = (origin, direction, limit) => (match.active ? match.probe(origin, direction, limit) : null);
 
@@ -76,6 +90,7 @@ const earForward = new Vector3();
 const earUp = new Vector3();
 const pouchWorld = new Vector3();
 const aimTurns = [new Quaternion(), new Quaternion()];
+const palmTurns = [new Quaternion(), new Quaternion()];
 const handWorldTurns = [new Quaternion(), new Quaternion()];
 const handShown = [new Vector3(), new Vector3()];
 const fingertips = [new Vector3(), new Vector3()];
@@ -90,6 +105,7 @@ let menuHeld = false;
 let started = false;
 let previousTime = 0;
 let underwater = false;
+let frameCount = 0;
 
 function placeAtSpawn(handsLocal, spot = level.spawn, facing = level.spawnYaw) {
   const yaw = facing - avatar.facing(headTurn);
@@ -116,7 +132,7 @@ function spawnInMatch(handsLocal, spot) {
 }
 
 function snapTurn(state, handsLocal) {
-  if (!state) return;
+  if (!state || toys.heldItem(1)?.name === 'remote') return;
   if (Math.abs(state.stickX) < 0.3) snapArmed = true;
   if (snapArmed && Math.abs(state.stickX) > 0.7) {
     snapArmed = false;
@@ -148,12 +164,16 @@ function handInputs(states) {
   return states.map((state, side) => {
     if (!state) return null;
     aimTurns[side].copy(rigTurn).multiply(state.aim);
+    palmTurns[side].copy(rigTurn).multiply(state.turn);
     return {
       position: locomotion.hands[side],
       turn: aimTurns[side],
+      palm: palmTurns[side],
       squeeze: state.squeeze,
       trigger: state.trigger,
       thumb: state.thumb,
+      stickX: state.stickX,
+      stickY: state.stickY,
       pouch: pouchWorld,
     };
   });
@@ -183,6 +203,53 @@ function showAvatar(dt, states, poses, anchors) {
   earForward.set(0, 0, -1).applyQuaternion(headWorldTurn);
   earUp.set(0, 1, 0).applyQuaternion(headWorldTurn);
   sound.listen(headWorld, earForward, earUp);
+}
+
+function handleToys(dt, hands) {
+  const armoryHands = hands.map((hand, side) => (toys.heldItem(side) || match.carried[side] ? null : hand));
+  const gunPoses = armory.update(dt, armoryHands);
+  for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
+  const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
+  for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
+
+  const poses = [null, null];
+  for (let side = 0; side < 2; side++) {
+    const hand = hands[side];
+    poses[side] = gunPoses[side] || toyPoses[side];
+    if (!hand) continue;
+    const velocity = toys.handVelocity[side];
+    if (toys.missed[side] && match.grabBot(side, hand.position)) inputs.pulse(side, 0.5, 40);
+    if (match.carried[side]) {
+      if (hand.squeeze < 0.4) match.dropBot(side, velocity);
+      else if (match.carry(side, hand.position, velocity)) poses[side] = { turn: hand.palm, curl: HOLD_BOT };
+      continue;
+    }
+    const tool = toys.heldItem(side);
+    let strength = 0;
+    if (tool?.behavior?.melee) {
+      const { tip, tipVelocity, melee } = tool.behavior;
+      strength = match.punch(tip, tipVelocity, side, melee.multiplier, melee.radius);
+    } else if (!tool && !armory.held[side]) {
+      strength = match.punch(hand.position, velocity, side);
+    }
+    if (strength > 0) inputs.pulse(side, 0.4 + strength * 0.6, 60);
+  }
+  return poses;
+}
+
+function renderDroneView() {
+  const { remote, drone } = toys;
+  frameCount += 1;
+  if (remote.heldBy < 0 || frameCount % 2) return;
+  const { camera: droneCamera, view } = drone.behavior;
+  const xrEnabled = renderer.xr.enabled;
+  renderer.xr.enabled = false;
+  remote.behavior.screen.visible = false;
+  renderer.setRenderTarget(view);
+  renderer.render(scene, droneCamera);
+  renderer.setRenderTarget(null);
+  remote.behavior.screen.visible = true;
+  renderer.xr.enabled = xrEnabled;
 }
 
 function setUnderwater(below) {
@@ -230,15 +297,20 @@ function stepVR(dt, frame, time) {
   if (alive) playMovementSounds(time);
 
   const hands = alive ? handInputs(states) : noHands;
-  const poses = armory.update(dt, hands);
-  for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
-  const anchors = vines.update(dt, hands, [!armory.held[0], !armory.held[1]], locomotion.velocity);
+  const poses = handleToys(dt, hands);
+  const free = [0, 1].map((side) => !armory.held[side] && !toys.heldItem(side) && !match.carried[side]);
+  const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
   if (menu && !menuHeld) toggleMatch();
   menuHeld = menu;
   const events = match.update(dt, headWorld);
-  if (events.died) armory.releaseAll();
+  if (events.died) {
+    armory.releaseAll();
+    toys.releaseAll();
+    match.dropBot(0, locomotion.velocity);
+    match.dropBot(1, locomotion.velocity);
+  }
   if (events.hurt) {
     inputs.pulse(0, 0.6, 80);
     inputs.pulse(1, 0.6, 80);
@@ -265,6 +337,7 @@ function stepPreview(dt, time) {
   }
   locomotion.update(dt, headLocal, restingHands);
   armory.update(dt, noHands);
+  toys.update(dt, noHands, noHands, null);
   vines.update(dt, noHands, noHands, locomotion.velocity);
   rigTurn.setFromAxisAngle(UP, locomotion.yaw);
   locomotion.toWorld(headLocal, headWorld);
@@ -285,6 +358,7 @@ renderer.setAnimationLoop((time, frame) => {
   previousTime = time;
   if (renderer.xr.isPresenting && frame) stepVR(dt, frame, time);
   else stepPreview(dt, time);
+  renderDroneView();
   renderer.render(scene, camera);
 });
 
