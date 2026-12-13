@@ -20,6 +20,8 @@ export const settings = {
   historySize: 3,
   iceSlide: 0.85,
   bounceSpeed: 8.5,
+  springPush: 7,
+  springLift: 4.5,
   buoyancy: 1.06,
   waterDrag: 2.2,
   swimPush: 3.4,
@@ -39,6 +41,7 @@ export class Locomotion {
     this.touching = [false, false];
     this.landed = [false, false];
     this.surfaces = ['grass', 'grass'];
+    this.normals = [new Vector3(), new Vector3()];
     this.hit = makeHit();
     this.second = makeHit();
     this.head = new Vector3();
@@ -179,6 +182,8 @@ export class Locomotion {
         if (cast.surface === 'bounce' && cast.normal.y > 0.5) {
           this.velocity.y = settings.bounceSpeed;
           this.bounced = cast.position.clone();
+        } else if (cast.surface === 'spring') {
+          this.spring(cast.normal, cast.position);
         } else if (cast.normal.y > 0.5 && cast.surface !== 'ice') {
           const keep = Math.max(0, 1 - 6 * dt);
           this.velocity.x *= keep;
@@ -207,6 +212,7 @@ export class Locomotion {
       const landing = new Vector3();
       if (this.slideCast(this.hands[i], move, settings.slideFactor, landing)) {
         this.surfaces[i] = this.hit.surface;
+        this.normals[i].copy(this.hit.normal);
         if (this.touching[i]) this.shift[i].copy(this.hands[i]).sub(current);
         else this.shift[i].copy(landing).sub(current);
         if (this.surfaces[i] === 'ice') {
@@ -243,6 +249,7 @@ export class Locomotion {
       const landing = new Vector3();
       if (this.slideCast(this.hands[i], move, both ? 0 : settings.slideFactor, landing)) {
         this.surfaces[i] = this.hit.surface;
+        this.normals[i].copy(this.hit.normal);
         this.hands[i].copy(landing);
         colliding[i] = true;
       } else {
@@ -271,6 +278,11 @@ export class Locomotion {
         colliding[i] = false;
         continue;
       }
+      if (this.surfaces[i] === 'spring' && !this.touching[i]) {
+        this.spring(this.normals[i], this.hands[i]);
+        colliding[i] = false;
+        continue;
+      }
       const current = this.reach(handsLocal[i], new Vector3());
       if (current.distanceTo(this.hands[i]) > settings.unstickDistance) {
         this.hands[i].copy(current);
@@ -282,6 +294,15 @@ export class Locomotion {
     this.landed[1] = colliding[1] && !this.touching[1];
     this.touching[0] = colliding[0];
     this.touching[1] = colliding[1];
+  }
+
+  spring(normal, point) {
+    const into = this.velocity.dot(normal);
+    if (into > settings.springPush * 0.5) return;
+    if (into < 0) this.velocity.addScaledVector(normal, -into);
+    this.velocity.addScaledVector(normal, settings.springPush);
+    this.velocity.y = Math.max(this.velocity.y, settings.springLift);
+    this.bounced = point.clone();
   }
 
   storeVelocity(dt) {

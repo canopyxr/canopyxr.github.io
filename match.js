@@ -1,5 +1,5 @@
 import {
-  Mesh, BoxGeometry, SphereGeometry, PlaneGeometry, CylinderGeometry, MeshBasicMaterial, MeshLambertMaterial,
+  Group, Mesh, BoxGeometry, SphereGeometry, PlaneGeometry, CylinderGeometry, MeshBasicMaterial, MeshLambertMaterial,
   CanvasTexture, BackSide, SRGBColorSpace, Vector3, Quaternion,
 } from 'three';
 import { makeHit } from './physics.js';
@@ -7,6 +7,8 @@ import { Bot } from './bots.js';
 
 const GRAVITY = 9.8;
 const RESPAWN_DELAY = 3;
+const PACK_HEAL = 50;
+const PACK_RESPAWN = 20;
 const BOTS = [
   { name: 'RUST', color: 0xc0472e },
   { name: 'BOLT', color: 0x2f6fd0 },
@@ -87,6 +89,8 @@ export class Deathmatch {
     this.feedTimer = 0;
     this.events = { died: false, respawn: null, hurt: false };
     this.effects = null;
+    this.clean = null;
+    this.toys = null;
     this.carried = [null, null];
     this.punched = [new Map(), new Map()];
     this.time = 0;
@@ -131,10 +135,59 @@ export class Deathmatch {
     wrist.add(strap);
     this.strap = strap;
     this.hudKey = '';
+
+    const packShell = new MeshLambertMaterial({ color: 0x3fae55, flatShading: true });
+    const packCross = new MeshLambertMaterial({ color: 0xf4f2ec, flatShading: true });
+    this.packs = level.props.healthPacks.map((spot) => {
+      const mesh = new Group();
+      mesh.position.copy(spot);
+      const body = new Mesh(new BoxGeometry(0.34, 0.2, 0.26), packShell);
+      body.position.y = 0.1;
+      mesh.add(body);
+      for (const [w, d] of [[0.2, 0.06], [0.06, 0.2]]) {
+        const bar = new Mesh(new BoxGeometry(w, 0.006, d), packCross);
+        bar.position.y = 0.203;
+        mesh.add(bar);
+      }
+      const handle = new Mesh(new BoxGeometry(0.12, 0.03, 0.02), packShell);
+      handle.position.set(0, 0.215, 0.1);
+      mesh.add(handle);
+      mesh.visible = false;
+      scene.add(mesh);
+      return { mesh, timer: 0 };
+    });
+  }
+
+  updatePacks(dt, hands) {
+    for (const pack of this.packs) {
+      if (!pack.mesh.visible) {
+        pack.timer -= dt;
+        if (pack.timer <= 0) pack.mesh.visible = true;
+        continue;
+      }
+      pack.mesh.rotation.y += dt * 0.8;
+      const center = pack.mesh.position.clone().add(new Vector3(0, 0.12, 0));
+      let taker = null;
+      const { player } = this;
+      if (player.alive && player.health < 100) {
+        const near = Math.hypot(player.position.x - center.x, player.position.z - center.z) < 0.55 && player.position.y < center.y + 1.2;
+        if (near || hands.some((hand) => hand && hand.distanceTo(center) < 0.25)) taker = player;
+      }
+      for (const bot of this.bots) {
+        if (taker || !bot.alive || bot.health >= 100) continue;
+        if (bot.position.distanceTo(pack.mesh.position) < 0.5) taker = bot;
+      }
+      if (!taker) continue;
+      taker.health = Math.min(100, taker.health + PACK_HEAL);
+      pack.mesh.visible = false;
+      pack.timer = PACK_RESPAWN;
+      this.sound.heal(center);
+      if (taker === player) this.announce('+50 HP');
+    }
   }
 
   revive(bot) {
-    for (const part of Object.values(bot.parts)) this.effects?.clearFrom(part.group);
+    for (const part of Object.values(bot.parts)) this.clean?.(part.group);
     bot.spawn(this.farSpot());
   }
 
@@ -172,6 +225,10 @@ export class Deathmatch {
     for (const bot of this.bots) this.revive(bot);
     this.hud.visible = true;
     this.strap.visible = true;
+    for (const pack of this.packs) {
+      pack.mesh.visible = true;
+      pack.timer = 0;
+    }
     this.announce('DEATHMATCH');
     this.sound.chime(true);
   }
@@ -179,6 +236,7 @@ export class Deathmatch {
   stop() {
     this.active = false;
     this.carried = [null, null];
+    for (const bot of this.allBots) if (bot.alive) bot.letGoOfRocket();
     for (const bot of this.allBots) {
       bot.alive = false;
       bot.root.visible = false;
@@ -190,6 +248,7 @@ export class Deathmatch {
     this.overlay.visible = false;
     this.hud.visible = false;
     this.strap.visible = false;
+    for (const pack of this.packs) pack.mesh.visible = false;
     this.sound.chime(false);
   }
 
@@ -390,7 +449,7 @@ export class Deathmatch {
     this.damage(bot, amount, bot.thrower, null, part);
   }
 
-  explode(center, radius) {
+  explode(center, radius, owner) {
     if (!this.active) return;
     for (const actor of this.actors) {
       if (!actor.alive) continue;
@@ -405,7 +464,7 @@ export class Deathmatch {
         actor.leaping = true;
         actor.grounded = false;
       }
-      this.damage(actor, (actor === this.player ? 60 : 95) * falloff, this.player, null, 'torso');
+      this.damage(actor, (actor === this.player ? 60 : 95) * falloff, owner || this.player, null, 'torso');
     }
   }
 
@@ -415,12 +474,29 @@ export class Deathmatch {
     for (const bot of this.bots) {
       const part = this.reachable(bot, point, 0.08);
       if (!part) continue;
-      const amount = Math.min(40, speed * item.body.mass * 3);
+      const amount = item.behavior?.damage ?? Math.min(40, speed * item.body.mass * 3);
       this.sound.punch(point, Math.min(1, amount / 30));
+      const group = part.group;
       this.damage(bot, amount, this.player, null, part.name);
-      return true;
+      return group;
     }
     return false;
+  }
+
+  pierce(origin, direction, limit, damage) {
+    if (!this.active) return null;
+    let found = null;
+    let hit = null;
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      const t = bot.rayHit(origin, direction, found ? found.distance : limit);
+      if (t !== null) {
+        found = { distance: t, parent: bot.parts[bot.struckPart].group };
+        hit = { bot, part: bot.struckPart };
+      }
+    }
+    if (hit && damage > 0) this.damage(hit.bot, damage, this.player, origin.clone().addScaledVector(direction, found.distance), hit.part);
+    return found;
   }
 
   paintProbe(origin, direction, limit) {
@@ -485,6 +561,7 @@ export class Deathmatch {
       this.events.died = true;
       return;
     }
+    actor.letGoOfRocket();
     if (actor.carriedBy >= 0) this.carried[actor.carriedBy] = null;
     actor.carriedBy = -1;
     actor.root.visible = false;
@@ -514,7 +591,7 @@ export class Deathmatch {
     this.feedTimer = 3;
   }
 
-  update(dt, head) {
+  update(dt, head, hands = []) {
     this.events.died = false;
     this.events.respawn = null;
     this.events.hurt = false;
@@ -544,6 +621,7 @@ export class Deathmatch {
       }
     }
 
+    this.updatePacks(dt, hands);
     this.stepDebris(dt);
     for (const slot of this.tracers) {
       slot.life -= dt;

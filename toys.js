@@ -6,7 +6,9 @@ import {
 import { BoxCollider } from './physics.js';
 import {
   Effects, PaintBalls, HOLD_TOOL, makeRocket, makeRideRocket, makePaintGun, makeWrench, makePipe,
+  makeGrenade, makeKnife, makeBow, buildKnifeBlock, makeLauncher,
 } from './gadgets.js';
+import { Archery } from './archery.js';
 
 const STEP = 1 / 72;
 const HAND_RADIUS = 0.05;
@@ -19,6 +21,9 @@ const UPRIGHT = new Quaternion();
 const POUCH_REACH = 0.14;
 const SPARE_ROCKETS = 6;
 const SPARE_LIFETIME = 10;
+const CHEST_REACH = 0.12;
+const PIN_REACH = 0.09;
+const SPARE_GRENADES = 4;
 
 const solid = new CANNON.Material('solid');
 const bouncy = new CANNON.Material('bouncy');
@@ -102,7 +107,8 @@ export class ToyBox {
     this.buttons = [];
     this.effects = new Effects(scene);
     this.paint = new PaintBalls(scene, this);
-    this.hooks = { strike: null, blast: null, paint: null };
+    this.archery = new Archery(scene, this);
+    this.hooks = { strike: null, blast: null, paint: null, target: null, pierce: null, basket: null };
     this.thrust = new Vector3();
     this.pouchOpen = false;
     this.discarded = [];
@@ -215,7 +221,20 @@ export class ToyBox {
     }
 
     this.add({ ...makeRocket(this), position: at(-0.12, 0.033, 0.3), quaternion: Z_TURN });
-    this.add({ ...makeRideRocket(this), position: at(0.62, 0.045, -0.15), quaternion: Z_TURN });
+    this.add({ ...makeRideRocket(this), position: at(0.5, 0.045, -0.15), quaternion: Z_TURN });
+    const knifeBlock = buildKnifeBlock();
+    knifeBlock.position.copy(props.knives);
+    this.scene.add(knifeBlock);
+    const blockBody = new CANNON.Body({ mass: 0, material: solid });
+    blockBody.addShape(new CANNON.Box(new CANNON.Vec3(0.08, 0.046, 0.05)));
+    blockBody.position.set(props.knives.x, props.knives.y + 0.046, props.knives.z);
+    this.physics.addBody(blockBody);
+    const bladeDown = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
+    for (const dx of [-0.054, -0.018, 0.018, 0.054]) {
+      this.add({ ...makeKnife(this), position: props.knives.clone().add(new Vector3(dx, 0.185, 0)), quaternion: bladeDown, docked: true });
+    }
+    this.bow = this.add({ ...makeBow(this), position: props.bowStand.clone(), docked: true });
+    this.add({ ...makeLauncher(this), position: props.launcher.clone(), quaternion: new Quaternion().setFromAxisAngle(Y_AXIS, Math.PI / 2).multiply(Z_TURN), docked: true });
     const lying = new Quaternion().setFromAxisAngle(Y_AXIS, 0.4).multiply(Z_TURN);
     this.add({ ...makePaintGun(this), position: at(0.28, 0.022, 0.2), quaternion: lying });
 
@@ -266,6 +285,14 @@ export class ToyBox {
 
   home(item) {
     const { body } = item;
+    if (item.embedded) {
+      this.scene.attach(item.mesh);
+      item.embedded = false;
+    }
+    item.carrier = null;
+    item.claimedBy = null;
+    item.owner = null;
+    if (item.heldBy === -2) item.heldBy = -1;
     body.type = item.home.docked ? CANNON.Body.KINEMATIC : CANNON.Body.DYNAMIC;
     body.collisionResponse = true;
     item.docked = item.home.docked;
@@ -339,20 +366,34 @@ export class ToyBox {
     return average.length() > 12 ? average.setLength(12) : average;
   }
 
+  releaseEmbedded(group) {
+    for (const item of this.items) if (item.embedded && item.mesh.parent === group) this.home(item);
+  }
+
   releaseAll() {
+    this.archery.releaseAll();
     for (let side = 0; side < 2; side++) {
       this.release(side, false);
       this.wasGrip[side] = false;
     }
   }
 
-  drawRocket(side, hand) {
-    const spares = this.items.filter((item) => item.temporary && item.heldBy < 0 && item.behavior.state === 'idle');
-    if (spares.length >= SPARE_ROCKETS) this.discard(spares[0]);
-    const item = this.add({ ...makeRocket(this), position: hand.position.clone(), quaternion: hand.turn, tag: 'pouch' });
+  busy(side) {
+    return Boolean(this.held[side] || this.archery.held[side]);
+  }
+
+  spare(name, limit, make, side, hand) {
+    const spares = this.items.filter((item) => item.temporary && item.name === name && item.heldBy === -1 && !item.hidden && ['idle', 'safe'].includes(item.behavior.state));
+    if (spares.length >= limit) this.discard(spares[0]);
+    const item = this.add({ ...make(this), position: hand.position.clone(), quaternion: hand.turn, tag: 'spare' });
     item.temporary = true;
     item.body.wakeUp();
     this.take(item, side);
+    return item;
+  }
+
+  drawRocket(side, hand) {
+    this.spare('rocket', SPARE_ROCKETS, makeRocket, side, hand);
     this.sound.mechanism(side, 'magOut');
   }
 
@@ -362,20 +403,39 @@ export class ToyBox {
     this.physics.removeBody(item.body);
     this.scene.remove(item.mesh);
     this.effects.clearFrom(item.mesh);
+    if (this.bow === item) return;
+    item.mesh.parent?.remove(item.mesh);
     item.mesh.traverse((part) => part.geometry?.dispose());
     this.items.splice(this.items.indexOf(item), 1);
     this.byBody.delete(item.body);
   }
 
   grab(side, hand) {
-    if (this.pouchOpen && hand.pouch && hand.position.distanceTo(hand.pouch) < POUCH_REACH) {
+    const other = this.held[1 - side];
+    if (other?.name === 'grenade' && other.behavior.state === 'safe' && hand.position.distanceTo(other.behavior.ringPoint(other)) < PIN_REACH) {
+      other.behavior.pull(other, side);
+      return true;
+    }
+    const bowSide = this.archery.bowSide();
+    const pouch = hand.pouches?.[side];
+    if (bowSide === 1 - side && pouch && hand.position.distanceTo(pouch) < POUCH_REACH) {
+      this.archery.take(side);
+      return true;
+    }
+    const rockets = hand.pouches?.[0];
+    if (this.pouchOpen && bowSide !== 1 && rockets && hand.position.distanceTo(rockets) < POUCH_REACH) {
       this.drawRocket(side, hand);
+      return true;
+    }
+    if (hand.chest && hand.position.distanceTo(hand.chest) < CHEST_REACH) {
+      this.spare('grenade', SPARE_GRENADES, makeGrenade, side, hand);
+      this.sound.mechanism(side, 'magOut');
       return true;
     }
     let best = null;
     let bestDistance = Infinity;
     for (const item of this.items) {
-      if (item.heldBy >= 0 || item.hidden) continue;
+      if (item.heldBy !== -1 || item.hidden || item.embedded) continue;
       const distance = hand.position.distanceTo(item.mesh.position);
       if (distance < item.grabRadius && distance < bestDistance) {
         best = item;
@@ -444,11 +504,11 @@ export class ToyBox {
       }
       this.trackHand(side, hand, dt);
       const gripping = this.wasGrip[side] ? hand.squeeze > 0.4 : hand.squeeze > 0.6;
-      if (gripping && !this.wasGrip[side] && free[side] && !this.held[side]) this.missed[side] = !this.grab(side, hand);
+      if (gripping && !this.wasGrip[side] && free[side] && !this.busy(side)) this.missed[side] = !this.grab(side, hand);
       if (!gripping && this.wasGrip[side] && this.held[side]) this.release(side);
       this.wasGrip[side] = gripping;
 
-      const pushing = !this.held[side] && free[side] && hand.squeeze < 0.3 && this.handVelocity[side].length() > 1.2 && this.time - this.releasedAt[side] > 0.4;
+      const pushing = !this.busy(side) && free[side] && hand.squeeze < 0.3 && this.handVelocity[side].length() > 1.2 && this.time - this.releasedAt[side] > 0.4;
       if (pushing) {
         handBody.position.copy(toVec(hand.position));
         handBody.velocity.copy(toVec(this.handVelocity[side]));
@@ -469,7 +529,9 @@ export class ToyBox {
       const item = this.held[side];
       if (!item) continue;
       const hand = hands[side];
-      quaternion.copy(hand.turn).multiply(item.holdTurn);
+      const custom = item.behavior?.orient?.(item, hand, side);
+      if (custom) quaternion.copy(custom);
+      else quaternion.copy(hand.turn).multiply(item.holdTurn);
       position.copy(item.holdOffset).applyQuaternion(hand.turn).add(hand.position);
       const held = item.body;
       held.velocity.set((position.x - held.position.x) / dt, (position.y - held.position.y) / dt, (position.z - held.position.z) / dt);
@@ -481,6 +543,11 @@ export class ToyBox {
       this.poses[side] = pose || { turn: hand.palm, curl: item.hold === 'free' ? HOLD_OBJECT : HOLD_TOOL };
     }
 
+    this.archery.update(dt, hands);
+    for (let side = 0; side < 2; side++) {
+      if (hands[side] && this.archery.held[side]) this.poses[side] = this.archery.pose(side, hands[side]);
+    }
+    this.carryRockets();
     for (const item of this.items) item.behavior?.update?.(item, dt);
 
     this.accumulator += dt;
@@ -498,10 +565,11 @@ export class ToyBox {
       item.body.quaternion.copy(item.target.quaternion);
     }
     for (const item of this.items) {
+      if (item.embedded) continue;
       this.sync(item);
-      if (item.heldBy >= 0 || item.hidden) continue;
+      if (item.heldBy !== -1 || item.hidden) continue;
       if (item.temporary) {
-        item.idle = item.behavior.state === 'idle' ? item.idle + dt : 0;
+        item.idle = ['idle', 'safe'].includes(item.behavior.state) ? item.idle + dt : 0;
         if (item.idle > SPARE_LIFETIME || item.body.position.y < -10) this.discarded.push(item);
         continue;
       }
@@ -512,9 +580,13 @@ export class ToyBox {
         if (item.idle > item.respawnAfter) this.home(item);
       }
       const speed = item.body.velocity.length();
-      if (speed > 3.5 && this.hooks.strike && this.time - item.lastStrike > 0.3 && this.hooks.strike(item, speed)) {
-        item.lastStrike = this.time;
-        item.body.velocity.scale(-0.3, item.body.velocity);
+      if (speed > 3.5 && this.hooks.strike && this.time - item.lastStrike > 0.3) {
+        const struck = this.hooks.strike(item, speed);
+        if (struck) {
+          item.lastStrike = this.time;
+          if (item.behavior?.struck) item.behavior.struck(item, struck);
+          else item.body.velocity.scale(-0.3, item.body.velocity);
+        }
       }
     }
 
@@ -533,7 +605,10 @@ export class ToyBox {
       const { position, velocity } = item.body;
       const above = position.y > this.rim.y;
       const inside = Math.hypot(position.x - this.rim.x, position.z - this.rim.z) < this.rimRadius;
-      if (item.wasAbove && !above && velocity.y < 0 && inside) this.sound.basket(this.rim);
+      if (item.wasAbove && !above && velocity.y < 0 && inside) {
+        this.sound.basket(this.rim);
+        this.hooks.basket?.();
+      }
       item.wasAbove = above && inside;
     }
   }
@@ -552,9 +627,9 @@ export class ToyBox {
     }
   }
 
-  blast(center, radius, power) {
+  blast(center, radius, power, owner = null) {
     for (const item of this.items) {
-      if (item.heldBy >= 0 || item.hidden) continue;
+      if (item.heldBy !== -1 || item.hidden || item.embedded) continue;
       const offset = item.mesh.position.clone().sub(center);
       const distance = offset.length();
       if (distance > radius) continue;
@@ -565,6 +640,68 @@ export class ToyBox {
       item.body.wakeUp();
       item.body.velocity.vadd(toVec(push), item.body.velocity);
     }
-    this.hooks.blast?.(center, radius);
+    this.hooks.blast?.(center, radius, owner);
+  }
+
+  launchRocket(position, direction, speed) {
+    const turn = new Quaternion().setFromUnitVectors(Y_AXIS, direction);
+    const item = this.add({ ...makeRocket(this), position, quaternion: turn, tag: 'spare' });
+    item.temporary = true;
+    item.boost = 2.5;
+    item.body.wakeUp();
+    item.body.velocity.set(direction.x * speed, direction.y * speed, direction.z * speed);
+    item.behavior.launch(item);
+    return item;
+  }
+
+  freeRocket(near, reach) {
+    let best = null;
+    let bestDistance = reach;
+    for (const item of this.items) {
+      if (item.name !== 'rocket' || item.heldBy !== -1 || item.hidden || item.claimedBy || item.behavior.state !== 'idle') continue;
+      const distance = item.mesh.position.distanceTo(near);
+      if (distance < bestDistance && item.mesh.position.y < 1.4) {
+        best = item;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  botTake(item, bot) {
+    item.heldBy = -2;
+    item.carrier = bot;
+    item.claimedBy = null;
+    item.body.type = CANNON.Body.KINEMATIC;
+    item.body.collisionResponse = false;
+    item.body.velocity.setZero();
+    item.body.angularVelocity.setZero();
+  }
+
+  botLaunch(item, origin, direction, bot) {
+    this.botDrop(item);
+    const turn = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction);
+    item.body.position.set(origin.x, origin.y, origin.z);
+    item.body.quaternion.set(turn.x, turn.y, turn.z, turn.w);
+    item.body.velocity.set(direction.x * 14, direction.y * 14, direction.z * 14);
+    item.owner = bot;
+    item.behavior.launch(item);
+  }
+
+  botDrop(item) {
+    item.heldBy = -1;
+    item.carrier = null;
+    item.body.type = CANNON.Body.DYNAMIC;
+    item.body.collisionResponse = true;
+    item.body.wakeUp();
+  }
+
+  carryRockets() {
+    for (const item of this.items) {
+      if (!item.carrier) continue;
+      const { position, quaternion } = item.carrier.rocketGrip();
+      item.body.position.set(position.x, position.y, position.z);
+      item.body.quaternion.set(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    }
   }
 }

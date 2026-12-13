@@ -13,6 +13,7 @@ import { Vines } from './vines.js';
 import { Inputs } from './input.js';
 import { Deathmatch } from './match.js';
 import { ToyBox } from './toys.js';
+import { ShootingRange, HoopChallenge } from './games.js';
 
 const UP = new Vector3(0, 1, 0);
 const SNAP_TURN = Math.PI / 4;
@@ -71,15 +72,40 @@ const toys = new ToyBox({ scene, world, sound, props: level.props });
 match.effects = toys.effects;
 toys.hooks.strike = (item, speed) => match.hitByToy(item, speed);
 toys.hooks.paint = (origin, direction, limit) => match.paintProbe(origin, direction, limit);
-toys.hooks.blast = (center, radius) => {
-  match.explode(center, radius);
+toys.hooks.blast = (center, radius, owner) => {
+  match.explode(center, radius, owner);
   if (headWorld.distanceTo(center) < radius + 1) {
     inputs.pulse(0, 0.8, 120);
     inputs.pulse(1, 0.8, 120);
   }
 };
-armory.hitScan = (origin, direction, range, damage) => (match.active ? match.shoot(origin, direction, match.player, damage, range) : null);
-armory.probe = (origin, direction, limit) => (match.active ? match.probe(origin, direction, limit) : null);
+const shootingRange = new ShootingRange(scene, level.props.range, sound);
+const hoop = new HoopChallenge(scene, level.props.hoop, sound);
+toys.addButton(level.props.range.button, () => shootingRange.start());
+toys.addButton(level.props.hoop.button, () => hoop.start());
+toys.hooks.target = (origin, direction, limit) => shootingRange.target(origin, direction, limit);
+toys.hooks.pierce = (origin, direction, limit, damage) => match.pierce(origin, direction, limit, damage);
+toys.hooks.basket = () => hoop.basket();
+match.toys = toys;
+match.clean = (group) => {
+  toys.effects.clearFrom(group);
+  toys.archery.clearFrom(group);
+  toys.releaseEmbedded(group);
+};
+armory.hitScan = (origin, direction, range, damage) => {
+  const target = shootingRange.hit(origin, direction, range);
+  const struck = match.active ? match.shoot(origin, direction, match.player, damage, target ? target.distance : range) : null;
+  if (struck) return struck;
+  if (!target) return null;
+  shootingRange.register(target);
+  return target.point;
+};
+armory.probe = (origin, direction, limit) => {
+  const target = shootingRange.hit(origin, direction, limit);
+  const reach = target ? target.distance : limit;
+  const bot = match.active ? match.probe(origin, direction, reach) : null;
+  return bot ?? (target ? target.distance : null);
+};
 
 const headLocal = new Vector3();
 const headTurn = new Quaternion();
@@ -88,7 +114,8 @@ const headWorldTurn = new Quaternion();
 const rigTurn = new Quaternion();
 const earForward = new Vector3();
 const earUp = new Vector3();
-const pouchWorld = new Vector3();
+const pouchWorlds = [new Vector3(), new Vector3()];
+const chestWorld = new Vector3();
 const aimTurns = [new Quaternion(), new Quaternion()];
 const palmTurns = [new Quaternion(), new Quaternion()];
 const handWorldTurns = [new Quaternion(), new Quaternion()];
@@ -159,7 +186,9 @@ function playMovementSounds(time) {
 }
 
 function handInputs(states) {
-  avatar.pouchPoint(pouchWorld);
+  avatar.pouchPoint(0, pouchWorlds[0]);
+  avatar.pouchPoint(1, pouchWorlds[1]);
+  avatar.chestPoint(chestWorld);
   return states.map((state, side) => {
     if (!state) return null;
     aimTurns[side].copy(rigTurn).multiply(state.aim);
@@ -171,7 +200,9 @@ function handInputs(states) {
       squeeze: state.squeeze,
       trigger: state.trigger,
       thumb: state.thumb,
-      pouch: pouchWorld,
+      pouch: pouchWorlds[0],
+      pouches: pouchWorlds,
+      chest: chestWorld,
     };
   });
 }
@@ -195,7 +226,9 @@ function showAvatar(dt, states, poses, anchors) {
     }
     shownCurls[side] = curl;
   }
-  avatar.showPouchAmmo(toys.pouchOpen ? 'rocket' : armory.heldKind());
+  const bowSide = toys.archery.bowSide();
+  const left = bowSide === 1 ? 'arrow' : (toys.pouchOpen ? 'rocket' : armory.heldKind());
+  avatar.showPouchAmmo(left, bowSide === 0 ? 'arrow' : null);
   avatar.update(dt, headWorld, headWorldTurn, handShown, handWorldTurns, shownCurls);
   earForward.set(0, 0, -1).applyQuaternion(headWorldTurn);
   earUp.set(0, 1, 0).applyQuaternion(headWorldTurn);
@@ -203,7 +236,7 @@ function showAvatar(dt, states, poses, anchors) {
 }
 
 function handleToys(dt, hands) {
-  const armoryHands = hands.map((hand, side) => (toys.heldItem(side) || match.carried[side] ? null : hand));
+  const armoryHands = hands.map((hand, side) => (toys.busy(side) || match.carried[side] ? null : hand));
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
   toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
@@ -282,13 +315,15 @@ function stepVR(dt, frame, time) {
   const hands = alive ? handInputs(states) : noHands;
   const poses = handleToys(dt, hands);
   locomotion.thrust.copy(toys.thrust);
-  const free = [0, 1].map((side) => !armory.held[side] && !toys.heldItem(side) && !match.carried[side]);
+  const free = [0, 1].map((side) => !armory.held[side] && !toys.busy(side) && !match.carried[side]);
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
   if (menu && !menuHeld) toggleMatch();
   menuHeld = menu;
-  const events = match.update(dt, headWorld);
+  const events = match.update(dt, headWorld, hands.map((hand) => hand && hand.position));
+  shootingRange.update(dt);
+  hoop.update(dt);
   if (events.died) {
     armory.releaseAll();
     toys.releaseAll();
@@ -327,7 +362,9 @@ function stepPreview(dt, time) {
   locomotion.toWorld(headLocal, headWorld);
   headWorldTurn.copy(rigTurn).multiply(headTurn);
   for (let side = 0; side < 2; side++) handWorldTurns[side].copy(headWorldTurn);
-  avatar.showPouchAmmo(null);
+  avatar.showPouchAmmo(null, null);
+  shootingRange.update(dt);
+  hoop.update(dt);
   avatar.update(dt, headWorld, headWorldTurn, locomotion.hands, handWorldTurns, [REST_CURL, REST_CURL]);
 
   const angle = time / 9000;

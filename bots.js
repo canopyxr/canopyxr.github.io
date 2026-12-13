@@ -1,5 +1,5 @@
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3, Color,
+  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial, Vector3, Quaternion, Color,
 } from 'three';
 import { makeHit } from './physics.js';
 import { buildPistol } from './guns.js';
@@ -48,6 +48,7 @@ const PARTS = {
   armR: { max: 30, center: new Vector3(0.14, -0.12, -0.15), radius: 0.075, share: 0.5, arm: true },
 };
 const SCORCHED = new Color(0x231f1c);
+const NOSE_FORWARD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
 function buildBody(color) {
   const tint = () => new MeshLambertMaterial({ color, flatShading: true });
@@ -157,6 +158,9 @@ export class Bot {
     this.punchTimer = 0;
     this.sparkTimer = 0;
     this.match = null;
+    this.rocket = null;
+    this.fetching = null;
+    this.fetchTimer = 0;
   }
 
   get armed() {
@@ -179,6 +183,58 @@ export class Bot {
     this.gun.group.visible = true;
     this.carriedBy = -1;
     this.thrower = null;
+  }
+
+  rocketGrip() {
+    this.root.updateMatrixWorld(true);
+    const position = this.aim.localToWorld(this.fists[0].clone().add(new Vector3(0, 0.02, 0)));
+    const quaternion = this.aim.getWorldQuaternion(new Quaternion()).multiply(NOSE_FORWARD);
+    return { position, quaternion };
+  }
+
+  letGoOfRocket() {
+    if (this.rocket && this.rocket.carrier === this) this.match.toys.botDrop(this.rocket);
+    if (this.fetching && this.fetching.claimedBy === this) this.fetching.claimedBy = null;
+    this.rocket = null;
+    this.fetching = null;
+  }
+
+  thinkRocket(match) {
+    if (this.rocket && this.rocket.carrier !== this) this.rocket = null;
+    if (this.fetching && (this.fetching.claimedBy !== this || this.fetching.heldBy !== -1 || this.fetching.hidden)) this.fetching = null;
+    if (this.rocket || this.fetching || !match.toys || !this.parts.armL.attached || this.limping || this.route) return;
+    if (Math.random() > 0.15) return;
+    const item = match.toys.freeRocket(this.position, 16);
+    if (!item) return;
+    item.claimedBy = this;
+    this.fetching = item;
+    this.fetchTimer = 10;
+  }
+
+  fetch(match, dt) {
+    const item = this.fetching;
+    this.fetchTimer -= dt;
+    if (this.fetchTimer <= 0) {
+      this.letGoOfRocket();
+      return;
+    }
+    if (this.steer(item.mesh.position) > 0.75) return;
+    this.desired.set(0, 0, 0);
+    match.toys.botTake(item, this);
+    this.rocket = item;
+    this.fetching = null;
+  }
+
+  fireRocket(match, target) {
+    const from = this.rocketGrip().position;
+    const aimPoint = target.chest(new Vector3());
+    const direction = aimPoint.sub(from);
+    const distance = direction.length();
+    direction.divideScalar(distance);
+    direction.y += Math.min(0.25, distance * 0.012);
+    direction.normalize();
+    match.toys.botLaunch(this.rocket, from.addScaledVector(direction, 0.35), direction, this);
+    this.rocket = null;
   }
 
   locate() {
@@ -229,6 +285,8 @@ export class Bot {
     this.velocity.set(0, 0, 0);
     this.health = 100;
     this.alive = true;
+    this.rocket = null;
+    this.fetching = null;
     this.restore();
     this.route = null;
     this.goal = null;
@@ -351,6 +409,7 @@ export class Bot {
     this.thinkTimer -= dt;
     if (this.thinkTimer <= 0) {
       this.thinkTimer = 0.25;
+      this.thinkRocket(match);
       const choice = match.pickTarget(this);
       this.target = choice.actor;
       this.visible = choice.visible;
@@ -362,6 +421,7 @@ export class Bot {
     this.desired.set(0, 0, 0);
     const brawling = !this.armed && this.parts.armL.attached;
     if (this.route) this.followRoute(dt, match);
+    else if (this.fetching) this.fetch(match, dt);
     else if (this.target && this.visible && brawling) this.brawl();
     else if (this.target && this.visible && this.armed) this.fight(dt);
     else this.roam(match);
@@ -489,6 +549,10 @@ export class Bot {
     this.muzzleTime -= dt;
     this.punchTimer -= dt;
     this.gun.burst.visible = this.muzzleTime > 0;
+    if (this.rocket && target && Math.abs(turn) < 0.25) {
+      const distance = target.position.distanceTo(this.position);
+      if (distance > 4 && distance < 24) this.fireRocket(match, target);
+    }
     if (!this.armed) {
       if (target && this.parts.armL.attached && this.punchTimer <= 0 && target.position.distanceTo(this.position) < 1) {
         this.punchTimer = 0.9;

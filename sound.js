@@ -418,6 +418,44 @@ export class Sound {
     this.ring(time, out, 240, 0.12, 0.05, 'sine', 0.5);
   }
 
+  heal(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    [523, 659, 784].forEach((pitch, index) => this.ring(time + index * 0.07, out, pitch, 0.12, 0.2, 'triangle'));
+  }
+
+  twang(position, strength) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.ring(time, out, 140 + strength * 60, 0.35 * (0.4 + strength), 0.25, 'triangle', 0.8);
+    this.burst(time, out, { frequency: 1800, type: 'bandpass', q: 1.2, level: 0.5 * (0.4 + strength), decay: 0.08 });
+  }
+
+  thunk(position, strength) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.ring(time, out, 210, 0.3 * strength + 0.1, 0.09, 'triangle', 0.6);
+    this.burst(time, out, { frequency: 1200, type: 'bandpass', q: 2, level: 0.6 * strength + 0.2, decay: 0.04 });
+  }
+
+  ding(position, big) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.ring(time, out, big ? 1760 : 1320, 0.2, 0.5);
+    this.ring(time, out, big ? 2640 : 1980, 0.08, 0.35);
+  }
+
+  buzzer() {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    this.ring(time, this.master, 220, 0.12, 0.6, 'square', 0.98);
+    this.ring(time, this.master, 233, 0.1, 0.6, 'square', 0.98);
+  }
+
   spoof(position) {
     if (!this.context) return;
     const time = this.context.currentTime;

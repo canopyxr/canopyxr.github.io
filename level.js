@@ -27,7 +27,7 @@ const palette = {
 
 const ARENA = 32;
 const SPAWNS = [
-  [-24, -24], [18, -16], [-24, 22], [24, 16], [0, 26], [2, -22], [-29, 0], [29, -10], [14, 26], [-19, -18], [12, 4], [-4, 13],
+  [-14, -20], [18, -16], [-24, 22], [24, 16], [0, 26], [6, -16], [-29, 0], [29, -10], [14, 26], [-19, -18], [12, 4], [-4, 13],
 ];
 const PADS = [[4.6, 5], [2.8, -10.6], [-4, -9.5], [13, -11], [21, 2], [-20, 14]];
 const ICE = { x: 7.5, z: 13.5, width: 6, depth: 4 };
@@ -37,6 +37,12 @@ const TABLE = { x: -3.8, z: 3.15, width: 2.4, depth: 0.9, top: 0.5 };
 const BARREL = { x: -5.6, z: 0.7, radius: 0.2, height: 0.5 };
 const LANE = { x: -1.5, z: 18, length: 10, width: 1.1 };
 const HOOP = { tree: 10, z: 8.5, trunk: 0.65, rim: 1.75 };
+const TRAMPOLINE = { x: -28, z: -28, size: 7 };
+const RANGE = { line: -17.5, x: 1, width: 9 };
+const TARGETS = [[-2.6, -27, 1.1], [-0.6, -27.5, 1.6], [1.4, -27, 1.2], [3.4, -27.5, 1.7], [-1.6, -30, 2.1], [2.6, -30, 2.0]];
+const BOW_STAND = { x: -6.5, z: -0.2 };
+const LAUNCHER_CRATE = { x: -3.7, z: -0.4 };
+const HEALTH_PACKS = [[6, -4], [-12, -8.5], [16, 20], [-8, 22]];
 const VINES = [
   { anchor: new Vector3(8, 8.4, 7), length: 7.1 },
   { anchor: new Vector3(-8.2, 7.9, 6.6), length: 6.6 },
@@ -48,6 +54,9 @@ function crowded(x, z) {
   if (Math.abs(x - TABLE.x) < TABLE.width / 2 + 0.3 && Math.abs(z - TABLE.z) < TABLE.depth / 2 + 0.3) return true;
   if (Math.abs(x - LANE.x) < LANE.length / 2 + 0.8 && Math.abs(z - LANE.z) < LANE.width / 2 + 0.4) return true;
   if (Math.hypot(x - BARREL.x, z - BARREL.z) < 0.5) return true;
+  if (x < TRAMPOLINE.x + TRAMPOLINE.size / 2 + 0.5 && z < TRAMPOLINE.z + TRAMPOLINE.size / 2 + 0.5) return true;
+  if (Math.abs(x - RANGE.x) < RANGE.width / 2 + 0.5 && z < RANGE.line + 0.6 && z > -31.5) return true;
+  if (Math.hypot(x - BOW_STAND.x, z - BOW_STAND.z) < 0.5 || Math.hypot(x - LAUNCHER_CRATE.x, z - LAUNCHER_CRATE.z) < 0.8) return true;
   if (Math.abs(x - ICE.x) < ICE.width / 2 + 0.2 && Math.abs(z - ICE.z) < ICE.depth / 2 + 0.2) return true;
   return Math.abs(x - POOL.x) < POOL.width / 2 + 0.6 && Math.abs(z - POOL.z) < POOL.depth / 2 + 0.6;
 }
@@ -394,6 +403,39 @@ export function buildLevel(scene, world) {
     level.add(line);
   }
 
+  const bed = TRAMPOLINE;
+  box(bed.x, 0.15, bed.z, bed.size, 0.3, bed.size, palette.padBase);
+  box(bed.x, 0.33, bed.z, bed.size - 0.4, 0.06, bed.size - 0.4, 0x2f6fd0, undefined, 'bounce');
+  for (const [dx, dz, w, d] of [[0, -1, bed.size, 0.2], [0, 1, bed.size, 0.2], [-1, 0, 0.2, bed.size - 0.4], [1, 0, 0.2, bed.size - 0.4]]) {
+    box(bed.x + dx * (bed.size / 2 - 0.1), 0.34, bed.z + dz * (bed.size / 2 - 0.1), w, 0.08, d, palette.pad);
+  }
+  const springLength = bed.size + 1;
+  const springStart = -ARENA + springLength / 2;
+  box(-ARENA + 0.06, 1.75, springStart, 0.12, 2.8, springLength, 0x2f6fd0, undefined, 'spring');
+  box(springStart + 0.06, 1.75, -ARENA + 0.06, springLength - 0.12, 2.8, 0.12, 0x2f6fd0, undefined, 'spring');
+  for (let i = 0; i < 5; i++) {
+    const along = springStart - springLength / 2 + 0.8 + i * ((springLength - 1.6) / 4);
+    box(-ARENA + 0.125, 1.75, along, 0.015, 2.6, 0.08, palette.pad);
+    box(along, 1.75, -ARENA + 0.125, 0.08, 2.6, 0.015, palette.pad);
+  }
+
+  box(RANGE.x, 0.5, RANGE.line, RANGE.width, 1, 0.45, palette.wood);
+  box(RANGE.x, 1.02, RANGE.line, RANGE.width + 0.1, 0.04, 0.55, palette.plank);
+  for (const [x, z] of [[RANGE.x - RANGE.width / 2 - 0.3, -24], [RANGE.x + RANGE.width / 2 + 0.3, -24]]) {
+    box(x, 0.4, z, 0.3, 0.8, 13, palette.stone);
+  }
+  const rangeBoard = { position: new Vector3(RANGE.x + RANGE.width / 2 + 1.5, 1.7, RANGE.line - 1.4), yaw: -0.8 };
+  const boardPost = post(rangeBoard.position.x, rangeBoard.position.z, 0.07, 0, 1.35, palette.rockDark);
+  boardPost.rotation.y = rangeBoard.yaw;
+
+  box(LAUNCHER_CRATE.x, 0.2, LAUNCHER_CRATE.z, 1.1, 0.4, 0.4, 0xa8743f, undefined, 'wood');
+  post(BOW_STAND.x, BOW_STAND.z, 0.05, 0, 1.25, palette.wood);
+  box(BOW_STAND.x, 0.03, BOW_STAND.z, 0.4, 0.06, 0.4, palette.plank);
+
+  const hoopPanel = new Vector3(boardX - 0.012, HOOP.rim + 0.55, HOOP.z);
+  box(boardX + 0.098, HOOP.rim + 0.55, HOOP.z, 0.22, 0.28, 0.62, palette.rockDark);
+  post(HOOP.tree - 2.4, HOOP.z + 1.4, 0.06, 0, 0.9, palette.rockDark);
+
   const perches = trees.map((tree) => new Vector3(tree.x, tree.height + 1, tree.z));
   const props = {
     table: { center: new Vector3(TABLE.x, TABLE.top, TABLE.z), width: TABLE.width, depth: TABLE.depth },
@@ -403,7 +445,19 @@ export function buildLevel(scene, world) {
       ball: new Vector3(LANE.x + LANE.length / 2 - 0.3, 0.34, LANE.z - 0.95),
       button: new Vector3(LANE.x + LANE.length / 2 + 0.1, 0.8, LANE.z + 0.95),
     },
-    hoop: { rim: rimCenter, radius: 0.2, board: new Vector3(boardX, HOOP.rim + 0.17, HOOP.z), balls: [new Vector3(8.2, 0.12, 7.4), new Vector3(8.7, 0.12, 7.0)] },
+    hoop: {
+      rim: rimCenter, radius: 0.2, board: new Vector3(boardX, HOOP.rim + 0.17, HOOP.z), balls: [new Vector3(8.2, 0.12, 7.4), new Vector3(8.7, 0.12, 7.0)],
+      panel: hoopPanel, button: new Vector3(HOOP.tree - 2.4, 0.9, HOOP.z + 1.4),
+    },
+    range: {
+      targets: TARGETS.map(([x, z, height]) => ({ base: new Vector3(x, 0, z), height })),
+      board: rangeBoard,
+      button: new Vector3(RANGE.x + RANGE.width / 2 - 0.4, 1.04, RANGE.line),
+    },
+    launcher: new Vector3(LAUNCHER_CRATE.x - 0.1, 0.4 + 0.056, LAUNCHER_CRATE.z),
+    bowStand: new Vector3(BOW_STAND.x + 0.064, 0.06 + 0.55, BOW_STAND.z),
+    knives: new Vector3(TABLE.x + 0.92, TABLE.top, TABLE.z - 0.15),
+    healthPacks: HEALTH_PACKS.map(([x, z]) => new Vector3(x, 0, z)),
   };
   const spawns = SPAWNS.map(([x, z]) => new Vector3(x, 0, z));
   const parkour = {

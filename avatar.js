@@ -1,5 +1,5 @@
 import {
-  Group, Object3D, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, MeshLambertMaterial, MeshBasicMaterial,
+  Group, Object3D, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, TorusGeometry, MeshLambertMaterial, MeshBasicMaterial,
   Vector3, Color, SRGBColorSpace,
 } from 'three';
 import { HATS, ANTENNAS, EYE_COLORS, buildEyes } from './cosmetics.js';
@@ -14,6 +14,9 @@ const glow = new MeshBasicMaterial({ color: 0xff2414 });
 const tipGlow = new MeshBasicMaterial({ color: 0xff2414 });
 const shell = new MeshLambertMaterial({ color: 0xb02a22, flatShading: true });
 const brass = new MeshLambertMaterial({ color: 0xc89a3e, flatShading: true });
+const olive = new MeshLambertMaterial({ color: 0x4f5a2e, flatShading: true });
+const wood = new MeshLambertMaterial({ color: 0x9a6a3c, flatShading: true });
+const fletch = new MeshLambertMaterial({ color: 0xe8e2d4, flatShading: true });
 const GLOW_OFF = new Color(0x2a2d30);
 
 const UP = new Vector3(0, 1, 0);
@@ -75,29 +78,54 @@ function buildTorso() {
     pad.layers.set(HIDDEN_IN_FIRST_PERSON);
     torso.add(pad);
   }
+  const left = buildPouch(-0.168, ['pistol', 'rifle', 'shotgun', 'rocket', 'arrow']);
+  const right = buildPouch(0.168, ['arrow']);
+  torso.add(left.pouch, right.pouch);
+  const vest = new Group();
+  for (const side of [-1, 1]) {
+    vest.add(part(new BoxGeometry(0.03, 0.05, 0.012), joint, side * 0.1, -0.27, -0.068));
+    const grenade = part(new SphereGeometry(0.024, 10, 8), olive, side * 0.1, -0.27, -0.09);
+    grenade.scale.y = 1.15;
+    vest.add(grenade);
+    vest.add(part(new CylinderGeometry(0.009, 0.011, 0.014, 8), joint, side * 0.1, -0.24, -0.09));
+    const ring = part(new TorusGeometry(0.008, 0.0016, 4, 10), steel, side * 0.1 + 0.012, -0.235, -0.09);
+    ring.rotation.y = Math.PI / 2;
+    vest.add(ring);
+  }
+  torso.add(vest);
+  return { torso, left, right, vest };
+}
+
+function buildPouch(x, kinds) {
   const pouch = new Group();
-  pouch.position.set(-0.168, -0.47, 0.03);
+  pouch.position.set(x, -0.47, 0.03);
   pouch.add(part(new BoxGeometry(0.04, 0.1, 0.09), joint));
-  const ammo = { pistol: new Group(), rifle: new Group(), shotgun: new Group(), rocket: new Group() };
-  for (const z of [-0.02, 0.02]) {
-    ammo.pistol.add(part(new BoxGeometry(0.02, 0.03, 0.03), joint, 0, 0.058, z));
-    ammo.rifle.add(part(new BoxGeometry(0.022, 0.05, 0.04), joint, 0, 0.066, z));
+  const ammo = {};
+  for (const kind of kinds) ammo[kind] = new Group();
+  if (ammo.pistol) {
+    for (const z of [-0.02, 0.02]) {
+      ammo.pistol.add(part(new BoxGeometry(0.02, 0.03, 0.03), joint, 0, 0.058, z));
+      ammo.rifle.add(part(new BoxGeometry(0.022, 0.05, 0.04), joint, 0, 0.066, z));
+    }
+    for (let i = 0; i < 4; i++) {
+      const hull = part(new CylinderGeometry(0.0095, 0.0095, 0.04, 10), shell, 0, 0.06, -0.03 + i * 0.02);
+      hull.add(part(new CylinderGeometry(0.0099, 0.0099, 0.01, 10), brass, 0, -0.012, 0));
+      ammo.shotgun.add(hull);
+    }
+    for (const z of [-0.02, 0.02]) {
+      ammo.rocket.add(part(new CylinderGeometry(0.009, 0.009, 0.05, 8), plate, 0, 0.07, z));
+      ammo.rocket.add(part(new ConeGeometry(0.009, 0.025, 8), shell, 0, 0.1075, z));
+    }
   }
-  for (let i = 0; i < 4; i++) {
-    const hull = part(new CylinderGeometry(0.0095, 0.0095, 0.04, 10), shell, 0, 0.06, -0.03 + i * 0.02);
-    hull.add(part(new CylinderGeometry(0.0099, 0.0099, 0.01, 10), brass, 0, -0.012, 0));
-    ammo.shotgun.add(hull);
-  }
-  for (const z of [-0.02, 0.02]) {
-    ammo.rocket.add(part(new CylinderGeometry(0.009, 0.009, 0.05, 8), plate, 0, 0.07, z));
-    ammo.rocket.add(part(new ConeGeometry(0.009, 0.025, 8), shell, 0, 0.1075, z));
+  for (const z of [-0.025, 0, 0.025]) {
+    ammo.arrow.add(part(new CylinderGeometry(0.003, 0.003, 0.13, 5), wood, 0, 0.11, z));
+    ammo.arrow.add(part(new BoxGeometry(0.002, 0.035, 0.016), fletch, 0, 0.155, z));
   }
   for (const group of Object.values(ammo)) {
     group.visible = false;
     pouch.add(group);
   }
-  torso.add(pouch);
-  return { torso, pouch, ammo };
+  return { pouch, ammo };
 }
 
 export const REST_CURL = { thumb: 0.1, index: 0.15, grip: 0.2 };
@@ -157,10 +185,10 @@ export class Avatar {
     this.spinner = null;
     this.look = null;
     this.clock = 0;
-    const { torso, pouch, ammo } = buildTorso();
+    const { torso, left, right, vest } = buildTorso();
     this.body = torso;
-    this.pouch = pouch;
-    this.ammo = ammo;
+    this.pouches = [left, right];
+    this.vest = vest;
     this.root.add(this.head, this.body);
 
     this.shoulders = [new Vector3(-0.2, -0.26, 0.03), new Vector3(0.2, -0.26, 0.03)];
@@ -224,12 +252,18 @@ export class Avatar {
     return Math.atan2(-forward.x, -forward.z);
   }
 
-  pouchPoint(target) {
-    return this.pouch.getWorldPosition(target);
+  pouchPoint(side, target) {
+    return this.pouches[side].pouch.getWorldPosition(target);
   }
 
-  showPouchAmmo(kind) {
-    for (const [name, group] of Object.entries(this.ammo)) group.visible = name === kind;
+  chestPoint(target) {
+    return target.set(0, -0.27, -0.09).applyMatrix4(this.body.matrixWorld);
+  }
+
+  showPouchAmmo(left, right) {
+    for (const [side, kind] of [[0, left], [1, right]]) {
+      for (const [name, group] of Object.entries(this.pouches[side].ammo)) group.visible = name === kind;
+    }
   }
 
   fingertip(side, target) {

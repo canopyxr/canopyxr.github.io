@@ -1,6 +1,6 @@
 import * as CANNON from 'cannon-es';
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, CircleGeometry,
+  Group, Mesh, BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, CircleGeometry, TorusGeometry,
   MeshLambertMaterial, MeshBasicMaterial, Vector3, Quaternion,
 } from 'three';
 
@@ -355,7 +355,26 @@ export function makeRocket(box) {
       item.body.wakeUp();
     },
     collide(item, speed) {
-      if (this.state === 'flying' && this.age > 0.15 && speed > 1.5) this.state = 'boom';
+      if (this.state === 'flying' && this.age > (item.boost ? 0.03 : 0.15) && speed > 1.5) this.state = 'boom';
+    },
+    struck() {
+      if (this.state === 'flying') this.state = 'boom';
+    },
+    sweep(item, dt) {
+      const { body } = item;
+      const speed = body.velocity.length();
+      const from = body.position;
+      const to = new CANNON.Vec3(from.x + body.velocity.x * dt * 1.2, from.y + body.velocity.y * dt * 1.2, from.z + body.velocity.z * dt * 1.2);
+      const ray = new CANNON.RaycastResult();
+      box.physics.raycastClosest(from, to, { collisionFilterMask: 1, skipBackfaces: true }, ray);
+      const heading = new Vector3(body.velocity.x, body.velocity.y, body.velocity.z).divideScalar(Math.max(speed, 1e-3));
+      const struck = box.hooks.pierce?.(new Vector3(from.x, from.y, from.z), heading, speed * dt * 1.2, 0);
+      if (!ray.hasHit && !struck) return false;
+      if (ray.hasHit && (!struck || ray.distance < struck.distance)) body.position.copy(ray.hitPointWorld);
+      else body.position.vadd(new CANNON.Vec3(heading.x * struck.distance, heading.y * struck.distance, heading.z * struck.distance), body.position);
+      item.mesh.position.set(body.position.x, body.position.y, body.position.z);
+      this.explode(item);
+      return true;
     },
     explode(item) {
       const point = item.mesh.position.clone();
@@ -363,7 +382,8 @@ export function makeRocket(box) {
       model.flame.visible = false;
       box.effects.explosion(point);
       box.sound.boom(point);
-      box.blast(point, 2.6, 6);
+      box.blast(point, 2.6, 6, item.owner);
+      item.owner = null;
       box.hide(item);
       this.state = 'gone';
       this.timer = ROCKET_RESPAWN;
@@ -398,11 +418,13 @@ export function makeRocket(box) {
       }
       this.age += dt;
       const nose = UP.clone().applyQuaternion(item.mesh.quaternion);
+      if (item.boost && this.sweep(item, dt)) return;
       if (this.age < BURN) {
+        const push = 24 * (item.boost || 1) * dt;
         const velocity = item.body.velocity;
-        velocity.x += nose.x * 24 * dt;
-        velocity.y += nose.y * 24 * dt;
-        velocity.z += nose.z * 24 * dt;
+        velocity.x += nose.x * push;
+        velocity.y += nose.y * push;
+        velocity.z += nose.z * push;
         model.flame.scale.set(1, 0.8 + Math.random() * 0.5, 1);
         box.effects.smoke(tailPoint, nose.clone().multiplyScalar(-0.6), 0.025, 0.9);
       } else {
@@ -630,6 +652,367 @@ export function makePipe() {
     grabRadius: 0.13,
     behavior: meleeBehavior(new Vector3(0, 0.41, 0), 2.2),
     standHeight: 0.44,
+    respawnAfter: 25,
+    sound: 'metal',
+  };
+}
+
+const GRENADE_FUSE = 3;
+
+function buildGrenade() {
+  const group = new Group();
+  const body = new Mesh(new SphereGeometry(0.03, 12, 10), lambert(0x4f5a2e));
+  body.scale.y = 1.15;
+  group.add(body);
+  for (let i = 0; i < 3; i++) {
+    const band = new Mesh(new CylinderGeometry(0.0305, 0.0305, 0.004, 12), lambert(0x3c4422));
+    band.position.y = -0.015 + i * 0.015;
+    group.add(band);
+  }
+  rod(group, lambert(0x2c3034), 0.011, 0.013, 0.018, 0, 0.041, 0, 8);
+  const spoon = block(group, lambert(0x8e979c), 0.008, 0.05, 0.004, 0.014, 0.025, 0.028);
+  spoon.rotation.x = 0.25;
+  const pin = new Group();
+  const ring = new Mesh(new TorusGeometry(0.011, 0.002, 4, 12), lambert(0xc3c8ca));
+  ring.rotation.y = Math.PI / 2;
+  ring.position.set(0.02, 0.045, 0);
+  pin.add(ring);
+  block(pin, lambert(0xc3c8ca), 0.012, 0.003, 0.003, 0.011, 0.045, 0);
+  group.add(pin);
+  return { group, pin, spoon, ring: ring.position.clone() };
+}
+
+export function makeGrenade(box) {
+  const model = buildGrenade();
+  const behavior = {
+    state: 'safe',
+    timer: 0,
+    ring: model.ring,
+    reset() {
+      this.state = 'safe';
+      model.pin.visible = true;
+      model.spoon.visible = true;
+    },
+    ringPoint(item) {
+      item.mesh.updateMatrixWorld();
+      return worldOf(item.mesh, model.ring);
+    },
+    pull(item, side) {
+      if (this.state !== 'safe') return;
+      this.state = 'armed';
+      model.pin.visible = false;
+      box.sound.mechanism(side, 'dry');
+      box.haptic(side, 0.4, 30);
+      box.haptic(item.heldBy, 0.3, 20);
+    },
+    whileHeld(item, hand) {
+      return { turn: hand.turn, curl: HOLD_TOOL };
+    },
+    release(item, side) {
+      if (this.state !== 'armed') return;
+      this.state = 'fuse';
+      this.timer = GRENADE_FUSE;
+      model.spoon.visible = false;
+      box.sound.mechanism(side, 'slideForward');
+    },
+    update(item, dt) {
+      if (this.state === 'gone') {
+        box.discarded.push(item);
+        return;
+      }
+      if (this.state !== 'fuse') return;
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      const point = item.mesh.position.clone();
+      box.effects.explosion(point);
+      box.effects.explosion(point.clone().add(new Vector3(0, 0.3, 0)));
+      box.sound.boom(point);
+      box.blast(point, 4, 8);
+      box.hide(item);
+      this.state = 'gone';
+    },
+  };
+  return {
+    name: 'grenade',
+    mesh: model.group,
+    shape: new CANNON.Sphere(0.032),
+    mass: 0.4,
+    hold: 'fixed',
+    grip: fixedGrip(-0.03, 0, -0.03),
+    grabRadius: 0.1,
+    behavior,
+    sound: 'metal',
+  };
+}
+
+const KNIFE_STICK_TIME = 8;
+
+function buildKnife() {
+  const group = new Group();
+  const steel = lambert(0xc3c8ca);
+  const handle = lambert(0x1b1d1f);
+  block(group, handle, 0.014, 0.022, 0.09, 0, 0, 0.03);
+  block(group, lambert(0x8e979c), 0.016, 0.03, 0.008, 0, 0, -0.019);
+  const blade = new Mesh(new ConeGeometry(0.014, 0.13, 4), steel);
+  blade.rotation.x = -Math.PI / 2;
+  blade.rotation.y = Math.PI / 4;
+  blade.scale.set(0.35, 1, 1);
+  blade.position.z = -0.088;
+  group.add(blade);
+  return group;
+}
+
+export function makeKnife(box) {
+  const behavior = {
+    state: 'idle',
+    timer: 0,
+    damage: 35,
+    reset() {
+      this.state = 'idle';
+      this.timer = 0;
+    },
+    release(item) {
+      if (item.body.velocity.length() > 3) {
+        this.state = 'flying';
+        item.body.angularVelocity.setZero();
+      }
+    },
+    collide(item, speed) {
+      if (this.state === 'flying' && speed > 1.5) this.state = 'stick';
+    },
+    struck(item, group) {
+      this.embed(item, group);
+    },
+    embed(item, group) {
+      box.hide(item);
+      item.hidden = false;
+      item.mesh.visible = true;
+      item.embedded = true;
+      group.attach(item.mesh);
+      this.state = 'stuck';
+      this.timer = KNIFE_STICK_TIME;
+    },
+    update(item, dt) {
+      if (this.state === 'stuck') {
+        this.timer -= dt;
+        if (this.timer <= 0) box.home(item);
+        return;
+      }
+      if (this.state === 'stick') {
+        const { body } = item;
+        body.type = CANNON.Body.KINEMATIC;
+        body.velocity.setZero();
+        body.angularVelocity.setZero();
+        this.state = 'stuck';
+        this.timer = KNIFE_STICK_TIME;
+        return;
+      }
+      if (this.state !== 'flying') return;
+      const velocity = new Vector3(item.body.velocity.x, item.body.velocity.y, item.body.velocity.z);
+      const speed = velocity.length();
+      if (speed < 2) {
+        this.state = 'idle';
+        return;
+      }
+      const heading = velocity.clone().divideScalar(speed);
+      const turn = new Quaternion().setFromUnitVectors(FORWARD, heading);
+      item.body.quaternion.set(turn.x, turn.y, turn.z, turn.w);
+      item.body.angularVelocity.setZero();
+      const target = box.hooks.target?.(item.mesh.position, heading, speed * dt + 0.1);
+      if (target) {
+        item.mesh.position.addScaledVector(heading, target.distance);
+        item.mesh.quaternion.copy(turn);
+        this.embed(item, target.parent);
+      }
+    },
+  };
+  return {
+    name: 'knife',
+    mesh: buildKnife(),
+    shape: new CANNON.Box(new CANNON.Vec3(0.01, 0.015, 0.11)),
+    offset: new Vector3(0, 0, -0.035),
+    mass: 0.25,
+    hold: 'fixed',
+    grip: fixedGrip(-0.033, 0, -0.015),
+    grabRadius: 0.1,
+    behavior,
+    respawnAfter: 15,
+    sound: 'metal',
+  };
+}
+
+export function buildKnifeBlock() {
+  const group = new Group();
+  const wood = lambert(0x8a5d36);
+  block(group, wood, 0.16, 0.08, 0.1, 0, 0.04, 0);
+  block(group, lambert(0x6b4a2b), 0.17, 0.012, 0.11, 0, 0.086, 0);
+  return group;
+}
+
+const BOW_HALF = 0.55;
+const BOW_REST = 0.1;
+
+function buildBow() {
+  const group = new Group();
+  const limb = lambert(0x6b4a2b);
+  const grip = lambert(0x1b1d1f);
+  block(group, grip, 0.03, 0.12, 0.035, 0, 0, 0);
+  const steps = 7;
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < steps; i++) {
+      const a = (i + 0.5) / steps;
+      const b = (i + 1.5) / steps;
+      const y0 = sign * (0.06 + a * (BOW_HALF - 0.06));
+      const y1 = sign * (0.06 + Math.min(1, b) * (BOW_HALF - 0.06));
+      const z0 = BOW_REST * Math.pow(Math.abs(y0) / BOW_HALF, 2) - 0.02;
+      const z1 = BOW_REST * Math.pow(Math.abs(y1) / BOW_HALF, 2) - 0.02;
+      const length = Math.hypot(y1 - y0, z1 - z0) + 0.01;
+      const piece = block(group, limb, 0.024 - a * 0.01, length, 0.016, 0, (y0 + y1) / 2, (z0 + z1) / 2);
+      piece.rotation.x = Math.atan2(z1 - z0, y1 - y0);
+    }
+  }
+  const strings = [0, 1].map(() => {
+    const geometry = new CylinderGeometry(0.0015, 0.0015, 1, 4);
+    geometry.translate(0, 0.5, 0);
+    const mesh = new Mesh(geometry, lambert(0xf1eee6));
+    group.add(mesh);
+    return mesh;
+  });
+  const tips = [new Vector3(0, BOW_HALF, BOW_REST - 0.02), new Vector3(0, -BOW_HALF, BOW_REST - 0.02)];
+  return { group, strings, tips };
+}
+
+export function makeBow(box) {
+  const model = buildBow();
+  const nock = new Vector3(0, 0, BOW_REST - 0.02);
+  const pull = (point) => {
+    model.strings.forEach((mesh, index) => {
+      const direction = point.clone().sub(model.tips[index]);
+      const length = direction.length();
+      mesh.position.copy(model.tips[index]);
+      mesh.scale.set(1, length, 1);
+      mesh.quaternion.setFromUnitVectors(UP, direction.divideScalar(length));
+    });
+  };
+  pull(nock);
+  const behavior = {
+    nock,
+    pull,
+    orient(item, hand, side) {
+      return box.archery.aim(side, hand);
+    },
+    whileHeld(item) {
+      return { turn: item.mesh.quaternion.clone(), curl: HOLD_TOOL };
+    },
+    release(item, side) {
+      box.archery.bowDropped(side);
+      pull(nock);
+    },
+    reset() {
+      pull(nock);
+    },
+  };
+  return {
+    name: 'bow',
+    mesh: model.group,
+    shape: new CANNON.Box(new CANNON.Vec3(0.02, BOW_HALF, 0.06)),
+    offset: new Vector3(0, 0, 0.03),
+    mass: 0.6,
+    hold: 'fixed',
+    grip: fixedGrip(-0.03, 0, -0.01),
+    grabRadius: 0.13,
+    behavior,
+    respawnAfter: 25,
+    sound: 'knock',
+  };
+}
+
+const LAUNCH_SPEED = 32;
+const LOAD_REACH = 0.15;
+
+function buildLauncher() {
+  const group = new Group();
+  const tube = lambert(0x4f5a2e);
+  const dark = lambert(0x1b1d1f);
+  const handle = new Group();
+  handle.rotation.x = -0.25;
+  group.add(handle);
+  block(handle, dark, 0.03, 0.1, 0.045, 0, -0.01, 0.006);
+  block(group, dark, 0.006, 0.03, 0.006, 0, 0.006, -0.04);
+  block(group, dark, 0.006, 0.006, 0.05, 0, -0.012, -0.05);
+  block(group, dark, 0.03, 0.03, 0.12, 0, 0.035, -0.03);
+  rod(group, tube, 0.045, 0.045, 0.9, 0, 0.085, -0.1, 14).rotation.x = Math.PI / 2;
+  rod(group, dark, 0.055, 0.05, 0.06, 0, 0.085, -0.56, 14).rotation.x = Math.PI / 2;
+  rod(group, dark, 0.05, 0.058, 0.07, 0, 0.085, 0.37, 14).rotation.x = Math.PI / 2;
+  block(group, dark, 0.012, 0.04, 0.02, 0, 0.145, -0.2);
+  block(group, dark, 0.03, 0.03, 0.012, 0, 0.145, 0.05);
+  const loaded = new Mesh(new ConeGeometry(0.03, 0.07, 10), lambert(0xd23b2b));
+  loaded.rotation.x = -Math.PI / 2;
+  loaded.position.set(0, 0.085, -0.6);
+  loaded.visible = false;
+  group.add(loaded);
+  return { group, loaded, muzzle: new Vector3(0, 0.085, -0.62), back: new Vector3(0, 0.085, 0.42) };
+}
+
+export function makeLauncher(box) {
+  const model = buildLauncher();
+  const behavior = {
+    loaded: false,
+    triggerDown: false,
+    muzzle: model.muzzle,
+    reset() {
+      this.loaded = false;
+      model.loaded.visible = false;
+    },
+    load(item, side) {
+      const other = box.held[1 - side];
+      if (this.loaded || other?.name !== 'rocket' || other.behavior.state !== 'idle') return;
+      item.mesh.updateMatrixWorld();
+      if (other.mesh.position.distanceTo(worldOf(item.mesh, model.muzzle)) > LOAD_REACH) return;
+      box.discard(other);
+      this.loaded = true;
+      model.loaded.visible = true;
+      box.sound.mechanism(1 - side, 'magIn');
+      box.haptic(side, 0.4, 40);
+      box.haptic(1 - side, 0.4, 40);
+    },
+    whileHeld(item, hand, side) {
+      this.load(item, side);
+      const down = hand.trigger > (this.triggerDown ? 0.4 : 0.75);
+      if (down && !this.triggerDown) this.fire(item, side);
+      this.triggerDown = down;
+      return { turn: hand.turn, curl: { ...HOLD_TOOL, index: 0.35 + hand.trigger * 0.45, thumb: 0.75 } };
+    },
+    fire(item, side) {
+      if (!this.loaded) {
+        box.sound.mechanism(side, 'dry');
+        return;
+      }
+      this.loaded = false;
+      model.loaded.visible = false;
+      item.mesh.updateMatrixWorld();
+      const forward = FORWARD.clone().applyQuaternion(item.mesh.quaternion);
+      const muzzle = worldOf(item.mesh, model.muzzle);
+      box.launchRocket(muzzle.addScaledVector(forward, 0.2), forward, LAUNCH_SPEED);
+      const back = worldOf(item.mesh, model.back);
+      for (let i = 0; i < 6; i++) {
+        const drift = forward.clone().multiplyScalar(-1.5 - Math.random() * 1.5).add(new Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5));
+        box.effects.smoke(back, drift, 0.05 + Math.random() * 0.04, 1 + Math.random() * 0.5);
+      }
+      box.sound.shot('shotgun', side);
+      box.haptic(side, 1, 120);
+    },
+  };
+  return {
+    name: 'launcher',
+    mesh: model.group,
+    shape: new CANNON.Box(new CANNON.Vec3(0.055, 0.09, 0.5)),
+    offset: new Vector3(0, 0.04, -0.1),
+    mass: 3,
+    hold: 'fixed',
+    grip: fixedGrip(-0.033, 0, -0.032),
+    grabRadius: 0.14,
+    behavior,
     respawnAfter: 25,
     sound: 'metal',
   };
