@@ -10,6 +10,7 @@ const walnut = new MeshLambertMaterial({ color: 0x6b4226, flatShading: true });
 const brass = new MeshLambertMaterial({ color: 0xc89a3e, flatShading: true });
 const copper = new MeshLambertMaterial({ color: 0xa8653a, flatShading: true });
 const hull = new MeshLambertMaterial({ color: 0xb02a22, flatShading: true });
+const lens = new MeshBasicMaterial({ color: 0xff2a1a });
 const flashMaterial = new MeshBasicMaterial({
   color: 0xffc35a, transparent: true, opacity: 0.95, blending: AdditiveBlending, depthWrite: false,
 });
@@ -49,6 +50,15 @@ function muzzleFlash(parent, position, size) {
   return burst;
 }
 
+function laserModule(parent, x, y, z, width, height, depth) {
+  block(parent, steel, width, height, depth, x, y, z);
+  const glass = new Mesh(new CylinderGeometry(0.0035, 0.0035, 0.002, 8), lens);
+  glass.rotation.x = Math.PI / 2;
+  glass.position.set(x, y, z - depth / 2 - 0.001);
+  parent.add(glass);
+  return marker(parent, x, y, z - depth / 2 - 0.002);
+}
+
 function trigger(parent, x, y, z) {
   const pivot = new Group();
   pivot.position.set(x, y, z);
@@ -84,6 +94,7 @@ export function buildPistol() {
   const muzzle = marker(group, 0, 0.06, -0.172);
   return {
     group,
+    laser: laserModule(group, 0, 0.0135, -0.13, 0.02, 0.02, 0.035),
     trigger: trigger(group, 0, 0.022, -0.042),
     rack,
     rackGrip,
@@ -119,6 +130,7 @@ export function buildShotgun() {
   const muzzle = marker(group, 0, 0.068, -0.745);
   return {
     group,
+    laser: laserModule(group, 0, 0.014, -0.62, 0.022, 0.022, 0.04),
     trigger: trigger(group, 0, 0.008, -0.045),
     pump,
     support: marker(pump, 0, 0.04, -0.4),
@@ -166,6 +178,7 @@ export function buildRifle() {
   const muzzle = marker(group, 0, 0.095, -0.735);
   return {
     group,
+    laser: laserModule(group, 0, 0.057, -0.44, 0.024, 0.024, 0.04),
     trigger: trigger(group, 0, 0.03, -0.035),
     rack,
     rackGrip,

@@ -1,5 +1,5 @@
 import {
-  Mesh, BoxGeometry, CircleGeometry, MeshBasicMaterial, Vector3, Quaternion, Matrix4,
+  Mesh, BoxGeometry, CircleGeometry, CylinderGeometry, SphereGeometry, MeshBasicMaterial, Vector3, Quaternion, Matrix4,
 } from 'three';
 import { makeHit } from './physics.js';
 import { buildPistol, buildShotgun, buildRifle, buildMagazine, buildCartridge } from './guns.js';
@@ -42,6 +42,9 @@ const LYING = new Quaternion().setFromAxisAngle(Y_AXIS, Math.PI / 2)
   .multiply(new Quaternion().setFromAxisAngle(Z_AXIS, Math.PI / 2));
 
 const sparkMaterial = new MeshBasicMaterial({ color: 0xffb040 });
+const beamMaterial = new MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.6, depthWrite: false });
+const dotMaterial = new MeshBasicMaterial({ color: 0xff3a24 });
+const LASER_RANGE = 60;
 const holeMaterial = new MeshBasicMaterial({
   color: 0x141210, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
 });
@@ -171,6 +174,10 @@ export class Armory {
       else sound.thud(point, strength);
     };
 
+    this.beamShape = new CylinderGeometry(0.002, 0.002, 1, 5);
+    this.beamShape.translate(0, 0.5, 0);
+    this.dotShape = new SphereGeometry(0.007, 8, 6);
+    this.probe = null;
     this.guns = Object.entries(rackSlots).map(([kind, center]) => {
       const spec = SPECS[kind];
       const barrel = new Vector3(0, 0, -1).applyQuaternion(LYING);
@@ -178,6 +185,11 @@ export class Armory {
       position.y += spec.rest;
       const gun = new Gun(kind, { position, quaternion: LYING.clone() }, this.bounce);
       scene.add(gun.group);
+      gun.beam = new Mesh(this.beamShape, beamMaterial);
+      gun.dot = new Mesh(this.dotShape, dotMaterial);
+      gun.beam.visible = false;
+      gun.dot.visible = false;
+      scene.add(gun.beam, gun.dot);
       this.respawn(gun);
       return gun;
     });
@@ -525,10 +537,15 @@ export class Armory {
     }
 
     for (const gun of this.guns) {
-      if (!gun.group.visible) continue;
+      if (!gun.group.visible) {
+        gun.beam.visible = false;
+        gun.dot.visible = false;
+        continue;
+      }
       if (gun.holder >= 0) this.wield(gun, hands, dt);
       else this.rest(gun, dt);
       this.animate(gun, dt);
+      this.aimLaser(gun);
     }
     this.handleHeld(hands);
     this.stepDebris(dt);
@@ -574,6 +591,31 @@ export class Armory {
 
     if (hand.thumb && !gun.thumbDown && spec.feed === 'mag') this.ejectMagazine(gun, gun.holder);
     gun.thumbDown = hand.thumb;
+  }
+
+  aimLaser(gun) {
+    const held = gun.holder >= 0;
+    gun.beam.visible = held;
+    gun.dot.visible = false;
+    if (!held) return;
+    gun.group.updateMatrixWorld(true);
+    const muzzle = worldPoint(gun.parts.muzzle);
+    const forward = new Vector3(0, 0, -1).applyQuaternion(gun.group.quaternion);
+    const wall = this.world.raycast(muzzle, forward, LASER_RANGE, this.ray);
+    let reach = wall.hit ? wall.fraction : LASER_RANGE;
+    const body = this.probe ? this.probe(muzzle, forward, reach) : null;
+    if (body !== null) reach = body;
+    const target = muzzle.addScaledVector(forward, reach);
+    const start = worldPoint(gun.parts.laser);
+    const span = target.clone().sub(start);
+    const length = span.length();
+    gun.beam.position.copy(start);
+    gun.beam.scale.set(1, length, 1);
+    gun.beam.quaternion.setFromUnitVectors(Y_AXIS, span.divideScalar(length));
+    if (wall.hit || body !== null) {
+      gun.dot.position.copy(target).addScaledVector(forward, -0.004);
+      gun.dot.visible = true;
+    }
   }
 
   rest(gun, dt) {

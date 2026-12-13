@@ -65,6 +65,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   matchRunning: () => match.active,
 });
 armory.hitScan = (origin, direction, range, damage) => (match.active ? match.shoot(origin, direction, match.player, damage, range) : null);
+armory.probe = (origin, direction, limit) => (match.active ? match.probe(origin, direction, limit) : null);
 
 const headLocal = new Vector3();
 const headTurn = new Quaternion();

@@ -257,6 +257,16 @@ export class Deathmatch {
     return null;
   }
 
+  probe(origin, direction, limit) {
+    let nearest = null;
+    for (const actor of this.actors) {
+      if (actor === this.player || !actor.alive) continue;
+      const t = actor.rayHit(origin, direction, nearest ?? limit);
+      if (t !== null) nearest = t;
+    }
+    return nearest;
+  }
+
   tracer(from, to) {
     const slot = this.tracers[this.nextTracer];
     this.nextTracer = (this.nextTracer + 1) % this.tracers.length;

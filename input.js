@@ -1,7 +1,9 @@
 import { Vector3, Quaternion } from 'three';
 import { REST_CURL } from './avatar.js';
 
+const X_AXIS = new Vector3(1, 0, 0);
 const Z_AXIS = new Vector3(0, 0, 1);
+const MODEL_FROM_GRIP = new Quaternion().setFromAxisAngle(X_AXIS, -Math.PI / 2);
 const PALM_FROM_WRIST = [
   new Quaternion().setFromAxisAngle(Z_AXIS, -Math.PI / 2),
   new Quaternion().setFromAxisAngle(Z_AXIS, Math.PI / 2),
@@ -66,7 +68,7 @@ export class Inputs {
     const { grip, ray, source } = slot;
     if (!grip.visible) return false;
     state.local.copy(grip.position);
-    state.turn.copy(grip.quaternion);
+    state.turn.copy(grip.quaternion).multiply(MODEL_FROM_GRIP);
     state.aim.copy(ray.visible ? ray.quaternion : grip.quaternion);
     const buttons = source.gamepad?.buttons || [];
     const amount = (index, resting) => {
