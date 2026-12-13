@@ -172,7 +172,7 @@ export class Dodgeball {
       const index = counts[entry.team]++;
       entry.bot.spawn(this.spawnSpot(entry.team, entry.team === 'blue' ? index : index, entry.team === 'blue' ? 2 : 3));
       entry.bot.gun.group.visible = false;
-      entry.bot.waistRocket.visible = false;
+      for (const ear of entry.bot.earRockets) ear.visible = false;
       entry.bot.yaw = entry.team === 'blue' ? 0 : Math.PI;
       entry.ball = null;
       entry.out = false;

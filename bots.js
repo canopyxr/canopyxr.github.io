@@ -49,8 +49,9 @@ const PARTS = {
   armR: { max: 30, center: new Vector3(0.14, -0.12, -0.15), radius: 0.075, share: 0.5, arm: true },
 };
 const SCORCHED = new Color(0x231f1c);
-const WAIST_DELAY = [10, 15];
-const WAIST_RELOAD = 3;
+const EAR_RELOAD = 10;
+const EAR_GAP = 0.5;
+const EAR_FIRST = [3, 6];
 const NOSE_FORWARD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
 function buildBody(color) {
@@ -108,16 +109,22 @@ function buildBody(color) {
     span(limb(arm, joint, 0.019), elbows[i], fists[i]);
     piece(arm, new BoxGeometry(0.04, 0.05, 0.055), materials[name], fists[i].x, fists[i].y, fists[i].z);
   });
-  const waistRocket = new Group();
-  waistRocket.position.set(-0.142, 0.55, 0.02);
-  piece(waistRocket, new CylinderGeometry(0.012, 0.012, 0.09, 8), plate, 0, 0, 0);
-  piece(waistRocket, new ConeGeometry(0.012, 0.035, 8), rocketRed, 0, 0.062, 0);
-  torso.add(waistRocket);
+  const earRockets = [-1, 1].map((side) => {
+    const rocket = new Group();
+    rocket.position.set(side * 0.105, 1.03, -0.01);
+    const tube = piece(rocket, new CylinderGeometry(0.014, 0.014, 0.12, 8), plate, 0, 0, 0);
+    tube.rotation.x = Math.PI / 2;
+    const tip = piece(rocket, new ConeGeometry(0.014, 0.04, 8), rocketRed, 0, 0, -0.08);
+    tip.rotation.x = -Math.PI / 2;
+    piece(rocket, new BoxGeometry(0.012, 0.02, 0.03), joint, -side * 0.012, 0, 0.02);
+    groups.head.add(rocket);
+    return rocket;
+  });
   const gun = buildPistol();
   gun.group.position.copy(fists[1]).add(new Vector3(-0.012, 0.01, -0.012));
   groups.armR.add(gun.group);
 
-  return { root, legs, aim, gun, groups, materials, fists, waistRocket };
+  return { root, legs, aim, gun, groups, materials, fists, earRockets };
 }
 
 export class Bot {
@@ -245,17 +252,39 @@ export class Bot {
     this.rocket = null;
   }
 
-  fireWaistRocket(match, target) {
-    const from = this.point(0.95, new Vector3());
-    const direction = target.chest(new Vector3()).sub(from);
+  fireEar(side, match, target) {
+    const ear = this.earRockets[side];
+    this.root.updateMatrixWorld(true);
+    const from = ear.getWorldPosition(new Vector3());
+    const aimPoint = target ? target.chest(new Vector3()) : from.clone().add(new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)));
+    const direction = aimPoint.sub(from);
     const distance = direction.length();
     direction.divideScalar(distance);
     direction.y += Math.min(0.2, distance * 0.01);
     direction.normalize();
-    match.toys.launchRocket(from.addScaledVector(direction, 0.45), direction, 14, this, 1);
-    this.waistTimer = WAIST_DELAY[0] + Math.random() * (WAIST_DELAY[1] - WAIST_DELAY[0]);
-    this.waistReload = WAIST_RELOAD;
-    this.waistRocket.visible = false;
+    match.toys.launchRocket(from.addScaledVector(direction, 0.2), direction, 14, this, 1);
+    ear.visible = false;
+  }
+
+  earsUpdate(dt, match, target, turn) {
+    this.earTimer -= dt;
+    if (this.earTimer > 0 || !this.parts.head.attached) return;
+    if (this.salvo === 1) {
+      this.fireEar(0, match, target);
+      this.salvo = 0;
+      this.earTimer = EAR_RELOAD;
+      return;
+    }
+    if (this.salvo === 0) {
+      this.salvo = -1;
+      for (const ear of this.earRockets) ear.visible = true;
+    }
+    if (!target || Math.abs(turn) > 0.25) return;
+    const distance = target.position.distanceTo(this.position);
+    if (distance < 3 || distance > 24) return;
+    this.fireEar(1, match, target);
+    this.salvo = 1;
+    this.earTimer = EAR_GAP;
   }
 
   locate() {
@@ -308,9 +337,9 @@ export class Bot {
     this.alive = true;
     this.rocket = null;
     this.fetching = null;
-    this.waistTimer = WAIST_DELAY[0] + Math.random() * (WAIST_DELAY[1] - WAIST_DELAY[0]);
-    this.waistReload = 0;
-    this.waistRocket.visible = true;
+    this.earTimer = EAR_FIRST[0] + Math.random() * (EAR_FIRST[1] - EAR_FIRST[0]);
+    this.salvo = -1;
+    for (const ear of this.earRockets) ear.visible = true;
     this.restore();
     this.route = null;
     this.goal = null;
@@ -573,13 +602,7 @@ export class Bot {
     this.muzzleTime -= dt;
     this.punchTimer -= dt;
     this.gun.burst.visible = this.muzzleTime > 0;
-    this.waistTimer -= dt;
-    this.waistReload -= dt;
-    this.waistRocket.visible = this.waistReload <= 0;
-    if (!this.rocket && target && this.waistTimer <= 0 && Math.abs(turn) < 0.25 && (this.parts.armL.attached || this.armed)) {
-      const distance = target.position.distanceTo(this.position);
-      if (distance > 5 && distance < 24) this.fireWaistRocket(match, target);
-    }
+    this.earsUpdate(dt, match, target, turn);
     if (this.rocket && target && Math.abs(turn) < 0.25) {
       const distance = target.position.distanceTo(this.position);
       if (distance > 4 && distance < 24) this.fireRocket(match, target);
