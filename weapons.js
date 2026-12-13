@@ -46,6 +46,7 @@ const beamMaterial = new MeshBasicMaterial({ color: 0xff2a1a, transparent: true,
 const dotMaterial = new MeshBasicMaterial({ color: 0xff3a24 });
 const LASER_RANGE = 60;
 const DESPAWN_AFTER = 10;
+const AUTO_PUMP = 0.35;
 const holeMaterial = new MeshBasicMaterial({
   color: 0x141210, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
 });
@@ -162,6 +163,7 @@ class Gun {
     this.idle = 0;
     this.triggerDown = true;
     this.thumbDown = false;
+    this.autoPump = 0;
   }
 }
 
@@ -179,6 +181,7 @@ export class Armory {
     this.beamShape.translate(0, 0.5, 0);
     this.dotShape = new SphereGeometry(0.007, 8, 6);
     this.probe = null;
+    this.steady = false;
     this.guns = Object.entries(rackSlots).map(([kind, center]) => {
       const spec = SPECS[kind];
       const barrel = new Vector3(0, 0, -1).applyQuaternion(LYING);
@@ -337,7 +340,8 @@ export class Armory {
       return;
     }
     gun.chamber = spec.feed === 'tube' ? 'spent' : null;
-    const supported = !spec.twoHanded || this.supportOf(gun) >= 0;
+    if (spec.feed === 'tube' && this.steady) gun.autoPump = AUTO_PUMP;
+    const supported = !spec.twoHanded || this.supportOf(gun) >= 0 || this.steady;
     this.sound.shot(gun.kind, side);
     this.buzz(side, 1, gun.kind === 'shotgun' ? 110 : 60);
     this.buzz(this.supportOf(gun), 0.7, 50);
@@ -383,6 +387,37 @@ export class Armory {
 
   clearMarks(center, radius) {
     for (const mark of this.holes) if (mark.visible && mark.position.distanceTo(center) < radius) mark.visible = false;
+  }
+
+  quickReload(side) {
+    const gun = this.gunIn(side);
+    if (!gun) return false;
+    const { spec } = gun;
+    if (spec.feed === 'tube') {
+      if (gun.tube >= spec.capacity && gun.chamber === 'live') return false;
+      gun.tube = spec.capacity;
+      if (gun.chamber !== 'live') {
+        gun.chamber = 'live';
+        gun.tube -= 1;
+      }
+      this.sound.mechanism(side, 'shellIn');
+      this.sound.mechanism(side, 'pumpForward');
+      return true;
+    }
+    if (!gun.mag) {
+      gun.mag = new Magazine(gun.kind, spec.capacity);
+      this.seat(gun, gun.mag);
+    } else {
+      gun.mag.rounds = spec.capacity;
+    }
+    if (gun.chamber !== 'live') {
+      gun.chamber = 'live';
+      gun.mag.rounds -= 1;
+    }
+    gun.locked = false;
+    this.sound.mechanism(side, 'magIn');
+    this.sound.mechanism(side, gun.kind === 'rifle' ? 'handleForward' : 'slideForward');
+    return true;
   }
 
   releaseAll() {
@@ -575,6 +610,13 @@ export class Armory {
 
   wield(gun, hands, dt) {
     const hand = hands[gun.holder];
+    if (gun.autoPump > 0) {
+      gun.autoPump -= dt;
+      if (gun.autoPump <= 0) {
+        this.pumpBack(gun, gun.holder);
+        this.pumpForward(gun, gun.holder);
+      }
+    }
     const { group, spec, parts } = gun;
     const supportSide = this.supportOf(gun);
     const support = supportSide >= 0 ? hands[supportSide] : null;
@@ -587,7 +629,7 @@ export class Armory {
       group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(side, up, back));
     } else {
       group.quaternion.copy(hand.turn);
-      if (spec.twoHanded) {
+      if (spec.twoHanded && !this.steady) {
         group.quaternion
           .multiply(new Quaternion().setFromAxisAngle(X_AXIS, Math.sin(this.time * 1.7) * 0.05))
           .multiply(new Quaternion().setFromAxisAngle(Y_AXIS, Math.sin(this.time * 1.3 + 1) * 0.06));

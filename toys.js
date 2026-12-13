@@ -99,6 +99,7 @@ export class ToyBox {
     this.handVelocity = [new Vector3(), new Vector3()];
     this.throwHistory = [[], []];
     this.releasedAt = [-1, -1];
+    this.throwOverride = [null, null];
     this.lastTurn = [new Quaternion(), new Quaternion()];
     this.spin = [new Vector3(), new Vector3()];
     this.seenHand = [false, false];
@@ -354,7 +355,11 @@ export class ToyBox {
     item.docked = false;
     const { body } = item;
     body.type = CANNON.Body.DYNAMIC;
-    if (launch) {
+    if (this.throwOverride[side]) {
+      body.velocity.copy(toVec(this.throwOverride[side]));
+      body.angularVelocity.setZero();
+      this.throwOverride[side] = null;
+    } else if (launch) {
       const lever = item.mesh.position.clone().sub(this.handTrail[side]);
       const velocity = this.throwVelocity(side).multiplyScalar(1.1).add(new Vector3().crossVectors(this.spin[side], lever));
       body.velocity.copy(toVec(velocity));
@@ -662,6 +667,44 @@ export class ToyBox {
     item.body.velocity.set(direction.x * speed, direction.y * speed, direction.z * speed);
     item.behavior.launch(item);
     return item;
+  }
+
+  throwGrenade(position, velocity) {
+    const item = this.add({ ...makeGrenade(this), position, tag: 'spare' });
+    item.temporary = true;
+    item.behavior.state = 'armed';
+    item.behavior.release(item, 1);
+    item.body.wakeUp();
+    item.body.velocity.copy(toVec(velocity));
+    return item;
+  }
+
+  punchToy(item, velocity) {
+    const { body } = item;
+    body.type = CANNON.Body.DYNAMIC;
+    item.docked = false;
+    body.wakeUp();
+    body.velocity.copy(toVec(velocity));
+    item.behavior?.release?.(item, 1);
+  }
+
+  nearestLoose(origin, direction, reach, spread) {
+    let best = null;
+    let bestScore = Infinity;
+    for (const item of this.items) {
+      if (item.heldBy !== -1 || item.hidden || item.embedded) continue;
+      const offset = item.mesh.position.clone().sub(origin);
+      const along = offset.dot(direction);
+      if (along < 0 || along > reach) continue;
+      const aside = offset.addScaledVector(direction, -along).length();
+      if (aside > spread + along * 0.12) continue;
+      const score = along + aside * 3;
+      if (score < bestScore) {
+        best = item;
+        bestScore = score;
+      }
+    }
+    return best;
   }
 
   freeRocket(near, reach) {

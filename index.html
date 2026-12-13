@@ -20,6 +20,10 @@ h1{margin:0;font:400 36px/1.05 "Bowlby One",Impact,sans-serif;letter-spacing:.01
 #enter{font:600 18px Barlow,sans-serif;padding:12px 28px;min-height:48px;border:0;border-radius:3px;background:var(--accent);color:#1f2a17;cursor:pointer}
 #enter:disabled{background:#4a573c;color:#9aa58a;cursor:default}
 #enter:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#pc{font:600 18px Barlow,sans-serif;padding:12px 24px;min-height:48px;border:2px solid var(--accent);border-radius:3px;background:transparent;color:var(--ink);cursor:pointer}
+#pc:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#crosshair{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#f3efe2;box-shadow:0 0 0 1px #1f2a17;pointer-events:none}
+#crosshair[hidden],footer[hidden]{display:none}
 nav{display:flex;gap:16px;font-size:14px}
 nav a{color:var(--muted)}
 nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -30,10 +34,12 @@ nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 </head>
 <body>
 <div id="stage"></div>
+<div id="crosshair" hidden></div>
 <footer>
 <h1>Canopy</h1>
 <p id="status">Checking for a VR headset.</p>
 <button id="enter" type="button" disabled>Enter VR</button>
+<button id="pc" type="button">Try it on PC</button>
 <nav><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></nav>
 </footer>
 <script type="module" src="./main.js"></script>

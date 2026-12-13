@@ -154,6 +154,15 @@ export class Archery {
     this.box.haptic(1 - side, 0.6, 50);
   }
 
+  shoot(origin, direction) {
+    const mesh = buildArrow();
+    this.scene.add(mesh);
+    mesh.position.copy(origin);
+    mesh.quaternion.setFromUnitVectors(FORWARD, direction);
+    this.launch(mesh, direction.clone().multiplyScalar(MAX_SPEED));
+    this.box.sound.twang(origin, 1);
+  }
+
   drop(side, velocity) {
     const arrow = this.held[side];
     this.held[side] = null;

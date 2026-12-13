@@ -50,6 +50,7 @@ export class Locomotion {
     this.shift = [new Vector3(), new Vector3()];
     this.movement = new Vector3();
     this.body = new Vector3();
+    this.slideBody = false;
     this.average = new Vector3();
     this.anchors = [null, null];
     this.water = null;
@@ -125,6 +126,20 @@ export class Locomotion {
     this.body.y -= settings.bodyDrop;
     const bodyCast = world.sweep(this.body, allowed, settings.bodyRadius, this.second);
     movement.copy(bodyCast.position).sub(this.body);
+    if (this.slideBody && bodyCast.hit) {
+      const rest = allowed.clone().sub(movement);
+      rest.addScaledVector(bodyCast.normal, -rest.dot(bodyCast.normal));
+      const start = bodyCast.position.clone();
+      const surface = bodyCast.surface;
+      const normal = bodyCast.normal.clone();
+      const slid = world.sweep(start, rest, settings.bodyRadius, this.second);
+      movement.copy(slid.position).sub(this.body);
+      if (!slid.hit) {
+        this.second.hit = true;
+        this.second.normal.copy(normal);
+        this.second.surface = surface;
+      }
+    }
     return headCast.hit || bodyCast.hit;
   }
 

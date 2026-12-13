@@ -970,6 +970,13 @@ export function makeLauncher(box) {
       this.loaded = false;
       model.loaded.visible = false;
     },
+    reload() {
+      if (this.loaded) return false;
+      this.loaded = true;
+      model.loaded.visible = true;
+      box.sound.mechanism(1, 'magIn');
+      return true;
+    },
     load(item, side) {
       const other = box.held[1 - side];
       if (this.loaded || other?.name !== 'rocket' || other.behavior.state !== 'idle') return;

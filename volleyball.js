@@ -16,6 +16,7 @@ const NET_TOP = 2.0;
 const BLOCK_ZONE = 0.9;
 const ARM_REACH = 0.07;
 const BLOCK_CHANCE = 0.45;
+const EASY_PACE = 0.6;
 const RADIUS = 0.11;
 const GRAVITY = 9.8;
 const HAND_REACH = 0.12;
@@ -94,6 +95,7 @@ export class Volleyball {
     this.sound = sound;
     this.ballWorld = new PhysicsWorld();
     this.mode = 'off';
+    this.pace = 1;
     this.events = { teleport: null };
     this.score = { blue: 0, red: 0 };
     this.message = '';
@@ -134,19 +136,35 @@ export class Volleyball {
     wall(3.15, 2, 0, 0.3, 4, 6);
     wall(0, 2, -3.15, 6, 4, 0.3);
     wall(0, 2, 3.15, 6, 4, 0.3);
-    const question = new Mesh(new PlaneGeometry(3.2, 0.5), new MeshBasicMaterial({ map: labelTexture('Choose your position', 64, 1024, 160) }));
-    question.position.set(0, 2.25, -2.99);
-    room.add(question);
-    this.choices = ROLES.map((role, index) => {
-      const x = (index - 1) * 0.9;
-      const face = new MeshBasicMaterial({ map: labelTexture(role[0].toUpperCase() + role.slice(1), 110, 512, 256) });
+    this.questions = {
+      role: labelTexture('Choose your position', 64, 1024, 160),
+      level: labelTexture('Choose your difficulty', 64, 1024, 160),
+    };
+    this.question = new Mesh(new PlaneGeometry(3.2, 0.5), new MeshBasicMaterial({ map: this.questions.role }));
+    this.question.position.set(0, 2.25, -2.99);
+    room.add(this.question);
+    const makeButton = (label, x, value) => {
+      const face = new MeshBasicMaterial({ map: labelTexture(label, 110, 512, 256) });
       const edge = new MeshBasicMaterial({ color: 0x3a3d40 });
       const button = new Mesh(new BoxGeometry(0.7, 0.35, 0.1), [edge, edge, edge, edge, face, edge]);
       button.position.set(x, 1.35, -2.95);
       room.add(button);
-      const center = button.position.clone().add(LOBBY);
-      return { role, button, center, rest: -2.95 };
-    });
+      return { value, button, center: button.position.clone().add(LOBBY), rest: -2.95 };
+    };
+    this.choices = {
+      role: ROLES.map((role, index) => makeButton(role[0].toUpperCase() + role.slice(1), (index - 1) * 0.9, role)),
+      level: [makeButton('Easy', -0.45, 'easy'), makeButton('Hard', 0.45, 'hard')],
+    };
+    this.showStage('role');
+  }
+
+  showStage(stage) {
+    this.stage = stage;
+    this.question.material.map = this.questions[stage];
+    for (const [name, buttons] of Object.entries(this.choices)) {
+      for (const choice of buttons) choice.button.visible = name === stage;
+    }
+    this.pressLock = true;
   }
 
   buildCourt() {
@@ -201,6 +219,7 @@ export class Volleyball {
   openLobby() {
     this.stopCourt();
     this.mode = 'lobby';
+    this.showStage('role');
     this.events.teleport = { spot: new Vector3(LOBBY.x, 0, LOBBY.z + 1.2), facing: 0 };
   }
 
@@ -300,8 +319,9 @@ export class Volleyball {
       if (this.timer <= 0) this.velocity.set(0, 3.4, 0);
       return;
     }
-    this.velocity.y -= GRAVITY * dt;
-    this.ball.position.addScaledVector(this.velocity, dt);
+    const step = dt * this.pace;
+    this.velocity.y -= GRAVITY * step;
+    this.ball.position.addScaledVector(this.velocity, step);
     if (this.ball.position.y < 0.5) {
       this.timer = 1;
       this.velocity.set(0, 0, 0);
@@ -481,7 +501,7 @@ export class Volleyball {
     bot.yaw = Math.atan2(-to.x, -to.z);
     bot.root.rotation.y = bot.yaw;
     if (role === 'striker' && attack && bot.grounded && Math.abs(to.x) < 1.2 && Math.abs(this.ball.position.z - VOLLEY.z) < 1.8
-      && this.timeToHeight(this.contact(rival, 'striker').y) < 0.3) {
+      && this.timeToHeight(this.contact(rival, 'striker').y) / this.pace < 0.3) {
       entry.willBlock = Math.random() < BLOCK_CHANCE;
       bot.velocity.y = 4.2;
       bot.grounded = false;
@@ -512,7 +532,7 @@ export class Volleyball {
 
   stepBall(dt) {
     const steps = 3;
-    const h = dt / steps;
+    const h = (dt * this.pace) / steps;
     for (let i = 0; i < steps && this.state === 'play'; i++) {
       this.velocity.y -= GRAVITY * h;
       const before = this.ball.position.clone();
@@ -559,15 +579,24 @@ export class Volleyball {
   }
 
   pressChoices(hands) {
-    for (const choice of this.choices) {
+    let touching = false;
+    for (const choice of this.choices[this.stage]) {
       const pressed = hands.some((hand) => hand && Math.abs(hand.x - choice.center.x) < 0.38 && Math.abs(hand.y - choice.center.y) < 0.2 && hand.z - choice.center.z < 0.1);
       choice.button.position.z = choice.rest - (pressed ? 0.04 : 0);
-      if (pressed) {
-        this.sound.click();
-        this.start(choice.role);
-        return;
+      if (!pressed) continue;
+      touching = true;
+      if (this.pressLock) continue;
+      this.sound.click();
+      if (this.stage === 'role') {
+        this.chosenRole = choice.value;
+        this.showStage('level');
+      } else {
+        this.pace = choice.value === 'easy' ? EASY_PACE : 1;
+        this.start(this.chosenRole);
       }
+      return;
     }
+    if (!touching) this.pressLock = false;
   }
 
   update(dt, hands, handVelocities, swapPressed = false, head = null) {

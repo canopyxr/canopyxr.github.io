@@ -1,6 +1,6 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Group, HemisphereLight, DirectionalLight, Color, Fog,
-  Vector3, Quaternion,
+  Vector3, Quaternion, Raycaster,
 } from 'three';
 import { PhysicsWorld, makeHit } from './physics.js';
 import { Locomotion, settings } from './locomotion.js';
@@ -17,6 +17,7 @@ import { ShootingRange, HoopChallenge, Bowling } from './games.js';
 import { Crates } from './crates.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
+import { DeskControls, POINT, FIST } from './pc.js';
 
 const UP = new Vector3(0, 1, 0);
 const SNAP_TURN = Math.PI / 4;
@@ -27,6 +28,16 @@ const HOLD_BOT = { thumb: 0.9, index: 1, grip: 1 };
 const stage = document.getElementById('stage');
 const enterButton = document.getElementById('enter');
 const statusLine = document.getElementById('status');
+const pcButton = document.getElementById('pc');
+const crosshair = document.getElementById('crosshair');
+const footer = document.querySelector('footer');
+const DOWN = new Vector3(0, -1, 0);
+const THROW_SPEED = 13;
+const GRAB_REACH = 2.5;
+const POKE_REACH = 1.4;
+const KEY_REACH = 2.2;
+const TRIGGER_TOYS = ['rocket', 'purple rocket', 'paint gun', 'launcher'];
+const DESK_BODY = { drop: 1.2, radius: 0.3 };
 
 const renderer = new WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -56,6 +67,7 @@ const avatar = new Avatar();
 scene.add(avatar.root);
 
 const locomotion = new Locomotion(world);
+const VR_BODY = { drop: settings.bodyDrop, radius: settings.bodyRadius };
 locomotion.water = level.pool;
 const sound = new Sound(level.perches);
 const armory = new Armory(scene, world, sound, level.rackSlots);
@@ -156,6 +168,9 @@ let previousTime = 0;
 let underwater = false;
 let backHeld = false;
 let lastHandsLocal = [null, null];
+let swingVelocities = null;
+const desk = new DeskControls(stage);
+const pointer = new Raycaster();
 
 function placeAtSpawn(handsLocal, spot = level.spawn, facing = level.spawnYaw) {
   const yaw = facing - avatar.facing(headTurn);
@@ -352,6 +367,10 @@ function stepVR(dt, frame, time) {
     if (locomotion.rig.y < -20) placeAtSpawn(handsLocal);
   }
 
+  play(dt, time, states, handsLocal, alive);
+}
+
+function play(dt, time, states, handsLocal, alive) {
   rig.position.copy(locomotion.rig);
   rig.rotation.set(0, locomotion.yaw, 0);
   rigTurn.setFromAxisAngle(UP, locomotion.yaw);
@@ -376,7 +395,8 @@ function stepVR(dt, frame, time) {
     placeAtSpawn(handsLocal, court.teleport.spot, court.teleport.facing);
     court.teleport = null;
   }
-  const gym = volleyball.update(dt, hands.map((hand) => hand && hand.position), toys.handVelocity, Boolean(states[0]?.thumb), headWorld);
+  const gym = volleyball.update(dt, hands.map((hand) => hand && hand.position), swingVelocities || toys.handVelocity, Boolean(states[0]?.thumb), headWorld);
+  swingVelocities = null;
   if (gym.teleport) {
     placeAtSpawn(handsLocal, gym.teleport.spot, gym.teleport.facing);
     gym.teleport = null;
@@ -409,6 +429,163 @@ function stepVR(dt, frame, time) {
   }
 }
 
+function toLocal(point) {
+  return point.clone().sub(locomotion.rig).applyAxisAngle(UP, -locomotion.yaw);
+}
+
+function aimAlong(origin, forward, point, reach, spread) {
+  const offset = point.clone().sub(origin);
+  const along = offset.dot(forward);
+  if (along < 0 || along > reach) return Infinity;
+  const aside = offset.addScaledVector(forward, -along).length();
+  return aside > spread + along * 0.12 ? Infinity : along + aside * 3;
+}
+
+function grabTarget(forward) {
+  let best = null;
+  let bestScore = Infinity;
+  const item = toys.nearestLoose(headWorld, forward, GRAB_REACH, 0.2);
+  if (item) {
+    best = item.mesh.position;
+    bestScore = aimAlong(headWorld, forward, best, GRAB_REACH, 0.2);
+  }
+  for (const gun of armory.guns) {
+    if (gun.holder >= 0 || !gun.group.visible) continue;
+    const score = aimAlong(headWorld, forward, gun.group.position, GRAB_REACH, 0.2);
+    if (score < bestScore) {
+      best = gun.group.position;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function pokePoint(forward) {
+  pointer.set(headWorld, forward);
+  pointer.near = 0.3;
+  pointer.far = KEY_REACH;
+  const keys = pointer.intersectObjects(computer.buttons.map((button) => button.mesh), false);
+  if (keys.length) {
+    const button = computer.buttons.find((entry) => entry.mesh === keys[0].object);
+    button.action();
+    computer.draw();
+    sound.click();
+    return null;
+  }
+  pointer.far = POKE_REACH;
+  const hits = pointer.intersectObjects(scene.children, true).filter((hit) => !avatar.root.getObjectById(hit.object.id));
+  return hits.length ? hits[0].point : headWorld.clone().addScaledVector(forward, 0.7);
+}
+
+function leftClick(forward, gun, toy) {
+  if (gun) return;
+  if (toy) {
+    if (toy.name === 'bow') toys.archery.shoot(headWorld.clone().addScaledVector(forward, 0.6), forward);
+    else if (toy.behavior?.melee) desk.startJab(toLocal(headWorld.clone().addScaledVector(forward, 0.75)), FIST);
+    return;
+  }
+  if (volleyball.mode === 'court' && volleyball.ball.visible && volleyball.ball.position.distanceTo(headWorld) < 2.2) {
+    desk.reach(toLocal(volleyball.ball.position));
+    swingVelocities = [new Vector3(), forward.clone().multiplyScalar(11)];
+    return;
+  }
+  const loose = toys.nearestLoose(headWorld, forward, 1.6, 0.3);
+  if (loose && loose.mesh.position.distanceTo(headWorld) < 1.8) {
+    toys.punchToy(loose, forward.clone().multiplyScalar(12).add(new Vector3(0, 1.5, 0)));
+    desk.startJab(toLocal(loose.mesh.position), FIST);
+    return;
+  }
+  const point = pokePoint(forward);
+  if (!point) return;
+  const near = point.distanceTo(headWorld) < POKE_REACH - 0.01;
+  desk.startJab(toLocal(near ? point.addScaledVector(forward, -0.03) : point), near ? POINT : FIST);
+}
+
+function deskActions() {
+  const forward = new Vector3(0, 0, -1).applyQuaternion(headWorldTurn);
+  const clicks = desk.takeClicks();
+  const gun = armory.gunIn(1);
+  const toy = toys.heldItem(1);
+  if (clicks.right) {
+    if (desk.grip) {
+      desk.grip = false;
+    } else {
+      const target = grabTarget(forward);
+      if (target) {
+        desk.grip = true;
+        desk.reach(toLocal(target));
+      }
+    }
+  }
+  if (desk.tapped('KeyQ') && desk.grip) {
+    if (toy) toys.throwOverride[1] = forward.clone().multiplyScalar(THROW_SPEED).add(new Vector3(0, 1.5, 0));
+    desk.grip = false;
+  }
+  if (desk.tapped('KeyR') && !armory.quickReload(1) && toy?.name === 'launcher') toy.behavior.reload();
+  if (desk.tapped('KeyE') && toys.gearOpen) {
+    const from = headWorld.clone().addScaledVector(forward, 0.45).add(new Vector3(0, -0.15, 0));
+    toys.throwGrenade(from, forward.clone().multiplyScalar(12).add(new Vector3(0, 2.5, 0)));
+  }
+  for (let i = 0; i < clicks.left; i++) leftClick(forward, gun, toy);
+  return Boolean(gun || (toy && TRIGGER_TOYS.includes(toy.name)));
+}
+
+function stepPC(dt, time) {
+  headTurn.copy(desk.look(headLocal));
+  if (!started) {
+    placeAtSpawn([null, null]);
+    started = true;
+  }
+  const alive = !match.active || match.player.alive;
+  locomotion.yaw += desk.takeYaw();
+  if (alive) {
+    locomotion.toWorld(headLocal, headWorld);
+    const grounded = world.raycast(headWorld, DOWN, headLocal.y + 0.08, wallProbe).hit;
+    desk.walk(locomotion.yaw, grounded, locomotion.velocity);
+    locomotion.update(dt, headLocal, [null, null]);
+    if (locomotion.rig.y < -20) placeAtSpawn([null, null]);
+  }
+  rig.position.copy(locomotion.rig);
+  rig.rotation.set(0, locomotion.yaw, 0);
+  rigTurn.setFromAxisAngle(UP, locomotion.yaw);
+  locomotion.toWorld(headLocal, headWorld);
+  headWorldTurn.copy(rigTurn).multiply(headTurn);
+  const triggerHeld = alive && deskActions();
+  const states = desk.hands(dt, headLocal, triggerHeld);
+  for (let side = 0; side < 2; side++) locomotion.toWorld(states[side].local, locomotion.hands[side]);
+  const handsLocal = states.map((state) => state.local);
+  lastHandsLocal = handsLocal;
+  play(dt, time, states, handsLocal, alive);
+  camera.position.copy(headLocal);
+  camera.quaternion.copy(headTurn);
+}
+
+function startPC() {
+  sound.start();
+  if (!desk.active) {
+    desk.active = true;
+    started = false;
+    armory.steady = true;
+    settings.bodyDrop = DESK_BODY.drop;
+    settings.bodyRadius = DESK_BODY.radius;
+    locomotion.slideBody = true;
+    camera.layers.disable(HIDDEN_IN_FIRST_PERSON);
+  }
+  desk.lock();
+}
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = desk.locked;
+  footer.hidden = locked;
+  crosshair.hidden = !locked;
+  if (!locked && desk.active) {
+    desk.leftDown = false;
+    desk.keys.clear();
+    sound.pause();
+  }
+});
+pcButton.addEventListener('click', startPC);
+
 function stepPreview(dt, time) {
   headLocal.set(0, 1.55, 0);
   headTurn.setFromAxisAngle(UP, Math.sin(time / 1400) * 0.5);
@@ -440,7 +617,9 @@ renderer.setAnimationLoop((time, frame) => {
   const dt = Math.min(0.033, Math.max(0.001, (time - previousTime) / 1000));
   previousTime = time;
   if (renderer.xr.isPresenting && frame) stepVR(dt, frame, time);
-  else stepPreview(dt, time);
+  else if (desk.active) {
+    if (desk.locked) stepPC(dt, time);
+  } else stepPreview(dt, time);
   renderer.render(scene, camera);
 });
 
@@ -453,6 +632,12 @@ function onResize() {
 window.addEventListener('resize', onResize);
 
 async function enterVR() {
+  if (document.pointerLockElement) document.exitPointerLock();
+  desk.active = false;
+  armory.steady = false;
+  settings.bodyDrop = VR_BODY.drop;
+  settings.bodyRadius = VR_BODY.radius;
+  locomotion.slideBody = false;
   sound.start();
   enterButton.disabled = true;
   let session;
@@ -484,12 +669,12 @@ async function enterVR() {
 async function checkSupport() {
   camera.layers.enable(HIDDEN_IN_FIRST_PERSON);
   if (!navigator.xr) {
-    statusLine.textContent = 'Open this page in the Quest browser to play.';
+    statusLine.textContent = 'Open this page in the Quest browser to play in VR, or try it on PC.';
     return;
   }
   const supported = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
   if (!supported) {
-    statusLine.textContent = 'No VR headset found. Open this page in the Quest browser to play.';
+    statusLine.textContent = 'No VR headset found. Open this page in the Quest browser, or try it on PC.';
     return;
   }
   statusLine.textContent = 'Headset found. Put it on and press Enter VR.';
