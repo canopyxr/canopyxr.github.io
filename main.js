@@ -531,7 +531,7 @@ function deskActions() {
 }
 
 function stepPC(dt, time) {
-  headTurn.copy(desk.look(headLocal));
+  headTurn.copy(desk.look(headLocal, dt));
   if (!started) {
     placeAtSpawn([null, null]);
     started = true;
@@ -574,16 +574,20 @@ function startPC() {
   desk.lock();
 }
 
-document.addEventListener('pointerlockchange', () => {
-  const locked = desk.locked;
-  footer.hidden = locked;
-  crosshair.hidden = !locked;
-  if (!locked && desk.active) {
+function deskChanged() {
+  const engaged = desk.engaged;
+  footer.hidden = engaged;
+  crosshair.hidden = !engaged;
+  stage.style.cursor = engaged ? 'none' : '';
+  if (!engaged && desk.active) {
     desk.leftDown = false;
     desk.keys.clear();
     sound.pause();
   }
-});
+}
+
+desk.onChange = deskChanged;
+document.addEventListener('pointerlockchange', deskChanged);
 pcButton.addEventListener('click', startPC);
 
 function stepPreview(dt, time) {
@@ -618,7 +622,7 @@ renderer.setAnimationLoop((time, frame) => {
   previousTime = time;
   if (renderer.xr.isPresenting && frame) stepVR(dt, frame, time);
   else if (desk.active) {
-    if (desk.locked) stepPC(dt, time);
+    if (desk.engaged) stepPC(dt, time);
   } else stepPreview(dt, time);
   renderer.render(scene, camera);
 });

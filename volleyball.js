@@ -9,10 +9,10 @@ import { buildSportsHall, courtLine, HALL } from './dodge.js';
 
 export const VOLLEY = new Vector3(0, 0, 400);
 const LOBBY = new Vector3(0, 0, -300);
-const COURT_HALF_WIDTH = 4.5;
-const COURT_HALF_LENGTH = 8;
-const NET_BOTTOM = 1.0;
-const NET_TOP = 2.0;
+const COURT_HALF_WIDTH = 6.5;
+const COURT_HALF_LENGTH = 11;
+const NET_BOTTOM = 0.8;
+const NET_TOP = 1.8;
 const BLOCK_ZONE = 0.9;
 const ARM_REACH = 0.07;
 const BLOCK_CHANCE = 0.45;
@@ -257,15 +257,15 @@ export class Volleyball {
 
   home(team, role) {
     const sign = SIGN[team];
-    const spots = { setter: [0.6 * sign, 1.4], striker: [-2.6, 1.7], libero: [0.5 * sign, 5.8] };
+    const spots = { setter: [0.6 * sign, 1.4], striker: [-2.6, 1.7], libero: [0.5 * sign, 7.5] };
     const [x, z] = spots[role];
     return new Vector3(VOLLEY.x + x, 0, VOLLEY.z + z * sign);
   }
 
   contact(team, role) {
     const sign = SIGN[team];
-    if (role === 'setter') return new Vector3(VOLLEY.x + 0.6 * sign, 1.9, VOLLEY.z + 1.3 * sign);
-    const height = team === 'blue' && this.player.role === 'striker' ? 2.15 : 2.45;
+    if (role === 'setter') return new Vector3(VOLLEY.x + 0.6 * sign, 1.8, VOLLEY.z + 1.3 * sign);
+    const height = team === 'blue' && this.player.role === 'striker' ? 2.0 : 2.25;
     return new Vector3(VOLLEY.x - 2.6, height, VOLLEY.z + 0.9 * sign);
   }
 
@@ -285,7 +285,7 @@ export class Volleyball {
       this.serverEntry = this.player;
       this.state = 'toss';
       this.timer = 1.6;
-      const spot = new Vector3(VOLLEY.x + 1.5, 0, VOLLEY.z + 7.6);
+      const spot = new Vector3(VOLLEY.x + 1.5, 0, VOLLEY.z + COURT_HALF_LENGTH + 0.5);
       this.tossFrom = spot.clone().add(new Vector3(-0.25, 1.35, -0.45));
       this.ball.position.copy(this.tossFrom);
       this.events.teleport = { spot, facing: 0 };
@@ -301,7 +301,7 @@ export class Volleyball {
     this.state = 'serve';
     this.timer = 1.4;
     const sign = SIGN[team];
-    serving.bot.position.set(VOLLEY.x + (Math.random() - 0.5) * 4, 0, VOLLEY.z + sign * 7.4);
+    serving.bot.position.set(VOLLEY.x + (Math.random() - 0.5) * 4, 0, VOLLEY.z + sign * (COURT_HALF_LENGTH + 0.4));
     this.ball.position.copy(serving.bot.position).add(new Vector3(0, 1.6, -sign * 0.3));
     this.velocity.set(0, 0, 0);
   }
@@ -332,7 +332,7 @@ export class Volleyball {
       if (!hand || hand.distanceTo(this.ball.position) > RADIUS + HAND_REACH) continue;
       const swing = handVelocities[side];
       if (swing.length() < 2) {
-        const target = new Vector3(VOLLEY.x + (Math.random() - 0.5) * 6, RADIUS, VOLLEY.z - (2.5 + Math.random() * 4.5));
+        const target = new Vector3(VOLLEY.x + (Math.random() - 0.5) * 8, RADIUS, VOLLEY.z - (3 + Math.random() * 6.5));
         this.velocity.copy(arc(this.ball.position, target, 4.4));
       } else {
         this.velocity.copy(swing).setLength(Math.min(18, Math.max(8, swing.length() * 1.6)));
@@ -348,7 +348,7 @@ export class Volleyball {
 
   serve() {
     const sign = SIGN[this.server];
-    const target = new Vector3(VOLLEY.x + (Math.random() - 0.5) * 6, RADIUS, VOLLEY.z - sign * (2.5 + Math.random() * 4.5));
+    const target = new Vector3(VOLLEY.x + (Math.random() - 0.5) * 8, RADIUS, VOLLEY.z - sign * (3 + Math.random() * 6.5));
     this.velocity.copy(arc(this.ball.position, target, 4.6));
     this.touch(this.serverEntry, this.server);
     this.touches[this.server] = 0;
@@ -387,7 +387,7 @@ export class Volleyball {
       }
       return;
     }
-    const target = new Vector3(VOLLEY.x + (Math.random() - 0.5) * 7, RADIUS, VOLLEY.z - sign * (1.5 + Math.random() * 5.5));
+    const target = new Vector3(VOLLEY.x + (Math.random() - 0.5) * 9, RADIUS, VOLLEY.z - sign * (2 + Math.random() * 7.5));
     this.velocity.copy(line(from, target, 14));
     if (this.velocity.y > 1) this.velocity.copy(arc(from, target, from.y + 0.5));
   }

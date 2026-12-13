@@ -66,15 +66,20 @@ export class Sound {
   listen(position, forward, up) {
     if (!this.context) return;
     const { listener, currentTime } = this.context;
-    listener.positionX.setValueAtTime(position.x, currentTime);
-    listener.positionY.setValueAtTime(position.y, currentTime);
-    listener.positionZ.setValueAtTime(position.z, currentTime);
-    listener.forwardX.setValueAtTime(forward.x, currentTime);
-    listener.forwardY.setValueAtTime(forward.y, currentTime);
-    listener.forwardZ.setValueAtTime(forward.z, currentTime);
-    listener.upX.setValueAtTime(up.x, currentTime);
-    listener.upY.setValueAtTime(up.y, currentTime);
-    listener.upZ.setValueAtTime(up.z, currentTime);
+    if (listener.positionX) {
+      listener.positionX.setValueAtTime(position.x, currentTime);
+      listener.positionY.setValueAtTime(position.y, currentTime);
+      listener.positionZ.setValueAtTime(position.z, currentTime);
+      listener.forwardX.setValueAtTime(forward.x, currentTime);
+      listener.forwardY.setValueAtTime(forward.y, currentTime);
+      listener.forwardZ.setValueAtTime(forward.z, currentTime);
+      listener.upX.setValueAtTime(up.x, currentTime);
+      listener.upY.setValueAtTime(up.y, currentTime);
+      listener.upZ.setValueAtTime(up.z, currentTime);
+    } else {
+      listener.setPosition(position.x, position.y, position.z);
+      listener.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
+    }
     if (this.context.currentTime > this.nextBird) {
       this.bird();
       this.nextBird = this.context.currentTime + 4 + Math.random() * 9;

@@ -1,10 +1,11 @@
 import { Vector3, Quaternion, Euler } from 'three';
 
 const LOOK_SPEED = 0.0022;
+const KEY_TURN = 2.2;
 const PITCH_LIMIT = 1.45;
 const WALK = 3.6;
 const RUN = 6;
-const JUMP = 5.2;
+const JUMP = 7;
 const JAB_TIME = 0.22;
 const REST = [new Vector3(-0.2, -0.27, -0.3), new Vector3(0.2, -0.24, -0.36)];
 const OPEN = { thumb: 0.3, index: 0.3, grip: 0.3 };
@@ -16,6 +17,8 @@ export class DeskControls {
   constructor(element) {
     this.element = element;
     this.active = false;
+    this.free = false;
+    this.onChange = null;
     this.pitch = 0;
     this.yawDelta = 0;
     this.keys = new Set();
@@ -34,19 +37,24 @@ export class DeskControls {
       thumb: false, menu: false, back: false, stickX: 0, curl: OPEN,
     }));
     document.addEventListener('keydown', (event) => {
-      if (!this.locked) return;
+      if (!this.engaged) return;
+      if (this.free && event.code === 'Escape') {
+        this.setFree(false);
+        return;
+      }
       if (!this.keys.has(event.code)) this.taps.add(event.code);
       this.keys.add(event.code);
-      if (event.code === 'Space') event.preventDefault();
+      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
     });
     document.addEventListener('keyup', (event) => this.keys.delete(event.code));
     document.addEventListener('mousemove', (event) => {
-      if (!this.locked) return;
+      if (!this.engaged) return;
       this.yawDelta -= event.movementX * LOOK_SPEED;
       this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch - event.movementY * LOOK_SPEED));
     });
+    document.addEventListener('pointerlockerror', () => this.setFree(true));
     element.addEventListener('mousedown', (event) => {
-      if (!this.locked) {
+      if (!this.engaged) {
         if (this.active) this.lock();
         return;
       }
@@ -66,8 +74,25 @@ export class DeskControls {
     return document.pointerLockElement === this.element;
   }
 
+  get engaged() {
+    return this.locked || this.free;
+  }
+
+  setFree(free) {
+    if (this.free === free) return;
+    this.free = free;
+    this.onChange?.();
+  }
+
   lock() {
-    this.element.requestPointerLock();
+    let request;
+    try {
+      request = this.element.requestPointerLock();
+    } catch {
+      this.setFree(true);
+      return;
+    }
+    request?.catch?.(() => this.setFree(true));
   }
 
   tapped(code) {
@@ -89,7 +114,11 @@ export class DeskControls {
     return clicks;
   }
 
-  look(headLocal) {
+  look(headLocal, dt) {
+    const turn = (this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('ArrowRight') ? 1 : 0);
+    const tilt = (this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('ArrowDown') ? 1 : 0);
+    this.yawDelta += turn * KEY_TURN * dt;
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch + tilt * KEY_TURN * dt));
     headLocal.set(0, 1.6, 0);
     this.headTurn.setFromEuler(new Euler(this.pitch, 0, 0, 'YXZ'));
     return this.headTurn;

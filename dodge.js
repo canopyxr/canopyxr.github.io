@@ -8,7 +8,7 @@ import { bouncy } from './toys.js';
 import { Scoreboard } from './games.js';
 
 export const COURT = new Vector3(0, 0, 300);
-export const HALL = { width: 7.2, length: 9, height: 5 };
+export const HALL = { width: 11, length: 13, height: 7 };
 const HALF_WIDTH = 5;
 const HALF_LENGTH = 8;
 const HALL_WIDTH = HALL.width;
@@ -55,8 +55,8 @@ export function buildSportsHall(scene, origin, addCollider) {
     stripe.position.set(origin.x, 1.2, origin.z + side * (HALL_LENGTH - 0.01));
     scene.add(stripe);
   }
-  for (const x of [-4, 0, 4]) {
-    for (const z of [-5, 0, 5]) {
+  for (const x of [-6, 0, 6]) {
+    for (const z of [-8, 0, 8]) {
       const lamp = new Mesh(new BoxGeometry(1.2, 0.06, 0.3), new MeshBasicMaterial({ color: 0xfff6dc }));
       lamp.position.set(origin.x + x, HEIGHT - 0.03, origin.z + z);
       scene.add(lamp);
