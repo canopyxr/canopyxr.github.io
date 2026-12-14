@@ -88,7 +88,7 @@ class PlayerActor {
 }
 
 export class Deathmatch {
-  constructor({ scene, world, sound, level, armory, camera, wrist }) {
+  constructor({ scene, world, sound, level, armory, camera, wrist, hudCanvas }) {
     this.scene = scene;
     this.world = world;
     this.sound = sound;
@@ -150,9 +150,7 @@ export class Deathmatch {
     this.overlay.visible = false;
     camera.add(this.overlay);
 
-    this.hudCanvas = document.createElement('canvas');
-    this.hudCanvas.width = 256;
-    this.hudCanvas.height = 128;
+    this.hudCanvas = hudCanvas;
     this.hudTexture = new CanvasTexture(this.hudCanvas);
     this.hudTexture.colorSpace = SRGBColorSpace;
     this.hud = new Mesh(new PlaneGeometry(0.1, 0.05), new MeshBasicMaterial({ map: this.hudTexture }));

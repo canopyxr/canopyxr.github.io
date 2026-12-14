@@ -1190,10 +1190,9 @@ export class ChessRoom {
       return;
     }
     this.facepalm = Math.min(1, this.facepalm + dt * 2);
-    const head = this.bot.head(new Vector3()).add(new Vector3(0, 0, 0.12));
-    const left = this.botArms[0];
-    left.hand.lerp(head, this.facepalm * 0.2);
-    this.bot.groups.head.rotation.x = 0.35 * this.facepalm;
+    const face = this.bot.head(new Vector3()).add(new Vector3(0.01, 0.01, 0.14));
+    this.botArms[0].hand.lerpVectors(this.leftRest, face, this.facepalm * this.facepalm * (3 - 2 * this.facepalm));
+    this.thinkPose = this.facepalm;
     this.poseArms();
     for (let side = 0; side < 2; side++) {
       const hand = hands[side];

@@ -79,7 +79,8 @@ const sound = new Sound(level.perches);
 const armory = new Armory(scene, world, sound, level.rackSlots);
 const vines = new Vines(scene, level.vines);
 const inputs = new Inputs(renderer, rig);
-const match = new Deathmatch({ scene, world, sound, level, armory, camera, wrist: avatar.arms[0].hand.group });
+const healthPanel = document.getElementById('health');
+const match = new Deathmatch({ scene, world, sound, level, armory, camera, wrist: avatar.arms[0].hand.group, hudCanvas: healthPanel });
 const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onLook: (look) => {
     avatar.applyLook(look);
@@ -799,6 +800,7 @@ renderer.setAnimationLoop((time, frame) => {
   else if (desk.active) {
     if (desk.engaged) stepPC(dt, time);
   } else stepPreview(dt, time);
+  healthPanel.hidden = renderer.xr.isPresenting || !desk.active || !match.hud.visible;
   renderer.render(scene, camera);
 });
 

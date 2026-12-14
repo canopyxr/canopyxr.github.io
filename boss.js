@@ -30,6 +30,10 @@ const LAUNCHER_SPEED = 19;
 const BARRAGE = 25;
 const BARRAGE_GAP = 0.06;
 const BARRAGE_RELOAD = 10;
+const STREAM = 25;
+const STREAM_GAP = 0.035;
+const STREAM_RELOAD = 10;
+const STREAM_SPEED = 42;
 const LASER_WAIT = [12, 18];
 const LASER_CHARGE = 1.2;
 const LASER_TIME = 2.2;
@@ -260,6 +264,29 @@ export class Boss {
       return { side, mount, shell, reload: 0 };
     });
 
+    this.streamPods = [-1, 1].map((side) => {
+      add(new BoxGeometry(0.36, 0.16, 0.4), joint, side * 1.17, 2.15, -0.02);
+      const mount = new Group();
+      mount.position.set(side * 1.32, 2.38, -0.02);
+      chassis.add(mount);
+      const tube = piece(mount, new CylinderGeometry(0.21, 0.21, 1.3, 12), armor, 0, 0, -0.1);
+      tube.rotation.x = Math.PI / 2;
+      this.armorParts.push(tube);
+      for (const z of [-0.7, 0.5]) {
+        const ring = piece(mount, new CylinderGeometry(0.235, 0.235, 0.08, 12), trim, 0, 0, z);
+        ring.rotation.x = Math.PI / 2;
+      }
+      const tips = [];
+      for (let row = 0; row < 5; row++) {
+        for (let column = 0; column < 5; column++) {
+          const tip = piece(mount, new ConeGeometry(0.028, 0.1, 8), trim, (column - 2) * 0.06, (row - 2) * 0.06, -0.78);
+          tip.rotation.x = -Math.PI / 2;
+          tips.push(tip);
+        }
+      }
+      return { mount, tips };
+    });
+
     const pod = new Group();
     pod.position.set(0, 2.85, 0.7);
     pod.rotation.x = -0.35;
@@ -369,6 +396,12 @@ export class Boss {
     this.chassis.rotation.set(0, 0, 0);
     this.lastSpot.copy(point);
     for (const rifle of this.waistRifles) rifle.mount.visible = this.flying;
+    for (const pod of this.streamPods) {
+      pod.mount.visible = this.flying;
+      for (const tip of pod.tips) tip.visible = true;
+    }
+    this.streamTimer = 8;
+    this.stream = null;
     if (this.flying) this.animateFlyer(0);
     else this.animate(0);
   }
@@ -790,6 +823,43 @@ export class Boss {
     this.launcherTimer = LAUNCHER_GAP;
   }
 
+  fireStreams(dt, match, target) {
+    for (const pod of this.streamPods) pod.mount.rotation.x = this.pitch;
+    this.streamTimer -= dt;
+    if (!this.stream) {
+      if (this.streamTimer > 0 || !target) return;
+      const distance = target.position.distanceTo(this.position);
+      if (distance < 6 || distance > 50) return;
+      for (const pod of this.streamPods) for (const tip of pod.tips) tip.visible = true;
+      this.stream = { target, left: STREAM, clock: 0 };
+      match.sound.mechanism(0, 'pumpBack');
+      return;
+    }
+    const stream = this.stream;
+    stream.clock -= dt;
+    if (stream.clock > 0) return;
+    stream.clock = STREAM_GAP;
+    this.root.updateMatrixWorld(true);
+    const aim = stream.target.chest(new Vector3());
+    const tipIndex = STREAM - stream.left;
+    for (const pod of this.streamPods) {
+      const tip = pod.tips[tipIndex];
+      const from = tip.getWorldPosition(new Vector3());
+      const direction = aim.clone().sub(from);
+      const length = direction.length();
+      direction.divideScalar(length);
+      direction.y += Math.min(0.06, length * 0.0015);
+      direction.normalize();
+      this.launch(match, from.addScaledVector(direction, 0.5), direction, STREAM_SPEED, 1, BARRAGE_ROCKET);
+      tip.visible = false;
+    }
+    stream.left -= 1;
+    if (stream.left <= 0) {
+      this.stream = null;
+      this.streamTimer = STREAM_RELOAD;
+    }
+  }
+
   fireBarrage(dt, match) {
     this.barrageTimer -= dt;
     if (!this.barrage) {
@@ -880,6 +950,7 @@ export class Boss {
     this.fireRockets(dt, match, aim);
     this.fireLaunchers(dt, match, aim);
     this.fireBarrage(dt, match);
+    this.fireStreams(dt, match, aim);
     this.animateFlyer(dt);
     this.updateBar(match);
   }

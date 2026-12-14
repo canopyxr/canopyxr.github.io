@@ -23,7 +23,8 @@ h1{margin:0;font:400 36px/1.05 "Bowlby One",Impact,sans-serif;letter-spacing:.01
 #pc{font:600 18px Barlow,sans-serif;padding:12px 24px;min-height:48px;border:2px solid var(--accent);border-radius:3px;background:transparent;color:var(--ink);cursor:pointer}
 #pc:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 #crosshair{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#f3efe2;box-shadow:0 0 0 1px #1f2a17;pointer-events:none}
-#crosshair[hidden],footer[hidden]{display:none}
+#health{position:fixed;left:16px;bottom:16px;width:256px;height:128px;border:2px solid #1f2a17;pointer-events:none}
+#crosshair[hidden],#health[hidden],footer[hidden]{display:none}
 nav{display:flex;gap:16px;font-size:14px}
 nav a{color:var(--muted)}
 nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -35,6 +36,7 @@ nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 <body>
 <div id="stage"></div>
 <div id="crosshair" hidden></div>
+<canvas id="health" width="256" height="128" hidden></canvas>
 <footer>
 <h1>Canopy</h1>
 <p id="status">Checking for a VR headset.</p>
