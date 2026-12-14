@@ -680,16 +680,17 @@ export class ChessRoom {
     this.leftRest = HALL.clone().add(new Vector3(0.22, TABLE_TOP + 0.03, -0.3));
     left.hand.copy(this.leftRest);
     right.hand.copy(HALL).add(new Vector3(-0.22, TABLE_TOP + 0.03, -0.3));
+    this.bot.groups.head.rotation.set(0, 0, 0);
     this.pondering = 0;
+    this.thinkPose = 0;
   }
 
   ponder(dt) {
     const thinking = !this.result && !this.botMove && this.game.turn() !== this.playerColor;
     this.pondering = Math.max(0, Math.min(1, this.pondering + (thinking ? dt * 2.5 : -dt * 4)));
-    const eased = this.pondering * this.pondering * (3 - 2 * this.pondering);
-    const chin = this.bot.head(new Vector3()).add(new Vector3(0.02, -0.11, 0.1));
-    this.botArms[0].hand.lerpVectors(this.leftRest, chin, eased);
-    this.bot.groups.head.rotation.set(0.12 * eased, 0, -0.14 * eased);
+    this.thinkPose = this.pondering * this.pondering * (3 - 2 * this.pondering);
+    const chin = this.bot.head(new Vector3()).add(new Vector3(0.01, -0.11, 0.14));
+    this.botArms[0].hand.lerpVectors(this.leftRest, chin, this.thinkPose);
   }
 
   poseArms() {
@@ -699,6 +700,10 @@ export class ChessRoom {
       const side = index === 0 ? -1 : 1;
       const shoulder = bot.aim.localToWorld(new Vector3(side * 0.16, 0, 0.02));
       const elbow = shoulder.clone().add(arm.hand).multiplyScalar(0.5).add(new Vector3(0, -0.05, 0)).add(shoulder.clone().sub(bot.position).setY(0).normalize().multiplyScalar(0.05));
+      if (index === 0 && this.thinkPose > 0) {
+        const propped = HALL.clone().add(new Vector3(0.05, TABLE_TOP + 0.03, -0.33));
+        elbow.lerp(propped, this.thinkPose);
+      }
       span(arm.upper, shoulder, elbow);
       span(arm.fore, elbow, arm.hand);
       arm.elbow.position.copy(elbow);
