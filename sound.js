@@ -372,6 +372,70 @@ export class Sound {
     const notes = rising ? [660, 880] : [880, 520];
     notes.forEach((pitch, index) => this.ring(time + index * 0.09, this.master, pitch, 0.12, 0.18, 'triangle'));
   }
+  capture(position) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    this.burst(time, out, { frequency: 2600, type: 'bandpass', q: 2.5, level: 1.3, decay: 0.045 });
+    this.ring(time, out, 520, 0.3, 0.07, 'triangle', 0.75);
+    this.burst(time + 0.07, out, { frequency: 900, type: 'lowpass', level: 0.7, decay: 0.07 });
+  }
+
+  check() {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    for (const [pitch, delay] of [[784, 0], [1175, 0.11]]) {
+      this.ring(time + delay, this.master, pitch, 0.07, 0.22, 'square');
+      this.ring(time + delay, this.master, pitch * 2, 0.04, 0.15);
+    }
+  }
+
+  crowd(position, strength, duration) {
+    if (!this.context) return;
+    const context = this.context;
+    if (!this.crowdPanner) {
+      this.crowdPanner = new PannerNode(context, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 4, rolloffFactor: 1 });
+      this.crowdPanner.connect(this.master);
+    }
+    const out = this.crowdPanner;
+    const time = context.currentTime;
+    out.positionX.setValueAtTime(position.x, time);
+    out.positionY.setValueAtTime(position.y, time);
+    out.positionZ.setValueAtTime(position.z, time);
+    const roar = context.createBufferSource();
+    roar.buffer = this.noise;
+    roar.loop = true;
+    const band = context.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 950;
+    band.Q.value = 0.8;
+    const level = 0.5 * strength;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(level, time + 0.35);
+    gain.gain.setValueAtTime(level, time + duration * 0.6);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    const sway = context.createOscillator();
+    sway.frequency.value = 3.3;
+    const swayDepth = context.createGain();
+    swayDepth.gain.value = level * 0.25;
+    sway.connect(swayDepth).connect(gain.gain);
+    roar.connect(band).connect(gain).connect(out);
+    roar.start(time, Math.random());
+    roar.stop(time + duration + 0.05);
+    sway.start(time);
+    sway.stop(time + duration + 0.05);
+    const claps = Math.round(duration * 14 * strength);
+    for (let i = 0; i < claps; i++) {
+      const at = time + Math.random() * duration * 0.85;
+      this.burst(at, out, { frequency: 1500 + Math.random() * 1200, type: 'bandpass', q: 1.4, level: (0.5 + Math.random() * 0.5) * strength, decay: 0.035 });
+    }
+    const whistles = Math.round(strength * 3);
+    for (let i = 0; i < whistles; i++) {
+      this.ring(time + 0.2 + Math.random() * duration * 0.5, out, 900 + Math.random() * 500, 0.06 * strength, 0.35, 'sine', 1.6);
+    }
+  }
+
   toyHit(kind, position, strength) {
     if (!this.context) return;
     const time = this.context.currentTime;

@@ -1,4 +1,4 @@
-import { Vector3, Quaternion, Euler } from 'three';
+import { Vector2, Vector3, Quaternion, Euler } from 'three';
 
 const LOOK_SPEED = 0.0022;
 const KEY_TURN = 2.2;
@@ -20,6 +20,9 @@ export class DeskControls {
     this.element = element;
     this.active = false;
     this.free = false;
+    this.cursor = false;
+    this.cursorDown = false;
+    this.mouse = new Vector2();
     this.outside = true;
     this.pointerX = 0.5;
     this.onChange = null;
@@ -53,6 +56,11 @@ export class DeskControls {
     document.addEventListener('keyup', (event) => this.keys.delete(event.code));
     document.addEventListener('mousemove', (event) => {
       if (!this.engaged) return;
+      if (this.cursor) {
+        const bounds = this.element.getBoundingClientRect();
+        this.mouse.set(((event.clientX - bounds.left) / bounds.width) * 2 - 1, -((event.clientY - bounds.top) / bounds.height) * 2 + 1);
+        return;
+      }
       if (this.free) {
         const bounds = this.element.getBoundingClientRect();
         this.pointerX = (event.clientX - bounds.left) / bounds.width;
@@ -71,6 +79,10 @@ export class DeskControls {
       this.pointerX = 0.5;
     });
     element.addEventListener('mousedown', (event) => {
+      if (this.cursor) {
+        if (event.button === 0) this.cursorDown = true;
+        return;
+      }
       if (!this.engaged) {
         if (this.active) this.lock();
         return;
@@ -82,7 +94,10 @@ export class DeskControls {
       if (event.button === 2) this.rightClicks += 1;
     });
     document.addEventListener('mouseup', (event) => {
-      if (event.button === 0) this.leftDown = false;
+      if (event.button === 0) {
+        this.leftDown = false;
+        this.cursorDown = false;
+      }
     });
     element.addEventListener('contextmenu', (event) => event.preventDefault());
   }
@@ -92,7 +107,17 @@ export class DeskControls {
   }
 
   get engaged() {
-    return this.locked || this.free;
+    return this.locked || this.free || this.cursor;
+  }
+
+  setCursor(on) {
+    if (this.cursor === on) return;
+    this.cursor = on;
+    this.cursorDown = false;
+    this.leftDown = false;
+    if (on && this.locked) document.exitPointerLock();
+    if (on) this.setFree(false);
+    this.onChange?.();
   }
 
   setFree(free) {

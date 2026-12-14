@@ -67,7 +67,7 @@ const AUTO_RELOAD = 2;
 const AUTO_DAMAGE = 0.25;
 const NOSE_FORWARD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
-function buildBody(color) {
+export function buildBody(color) {
   const tint = () => new MeshLambertMaterial({ color, flatShading: true });
   const root = new Group();
   const groups = {};

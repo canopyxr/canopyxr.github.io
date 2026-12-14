@@ -22,7 +22,7 @@ const DRONE_PHASE = BOSS_HEALTH / 4;
 const RESULT_TIME = 6;
 const HEAVY = 1.5;
 const SHOT_SOUND_GAP = 0.03;
-const BOTS = [
+export const BOTS = [
   { name: 'RUST', color: 0xc0472e },
   { name: 'BOLT', color: 0x2f6fd0 },
   { name: 'NOVA', color: 0x3fae55 },

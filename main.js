@@ -1,6 +1,6 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Group, HemisphereLight, DirectionalLight, Color, Fog,
-  Vector3, Quaternion, Raycaster,
+  Vector3, Quaternion, Euler, Raycaster,
 } from 'three';
 import { PhysicsWorld, makeHit } from './physics.js';
 import { Locomotion, settings } from './locomotion.js';
@@ -17,6 +17,7 @@ import { ShootingRange, HoopChallenge, Bowling } from './games.js';
 import { Crates } from './crates.js';
 import { Whiteboard } from './whiteboard.js';
 import { Destruction } from './destruction.js';
+import { ChessRoom } from './chessroom.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
 import { DeskControls, POINT, FIST } from './pc.js';
@@ -38,6 +39,7 @@ const THROW_SPEED = 13;
 const GRAB_REACH = 2.5;
 const POKE_REACH = 1.4;
 const KEY_REACH = 2.2;
+const SEATED_HANDS = new Vector3(0.26, 0.85, -0.05);
 const BOARD_REACH = 1.4;
 const KNOCK_TIME = 0.6;
 const TRIGGER_TOYS = ['rocket', 'purple rocket', 'paint gun', 'launcher'];
@@ -89,6 +91,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onVolleyball: () => enterVolleyball(),
   onBoss: () => enterBoss('walker'),
   onBossTwo: () => enterBoss('flyer'),
+  onChess: () => enterChess(),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -117,6 +120,7 @@ destruction.onBreak = (point, color, loud, quiet) => {
   }
 };
 match.destruction = destruction;
+const chess = new ChessRoom({ scene, world, sound, toys });
 crates.onSmash = (center) => {
   armory.clearMarks(center, 0.9);
   toys.effects.clearNear(center, 0.9);
@@ -201,6 +205,7 @@ let backHeld = false;
 let rideHeld = false;
 let quitHeld = false;
 let knockTimer = 0;
+let cursorHeld = false;
 let lastHandsLocal = [null, null];
 let swingVelocities = null;
 const desk = new DeskControls(stage);
@@ -229,6 +234,7 @@ function toggleMatch() {
 }
 
 function enterDodge() {
+  chess.leave();
   if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   armory.releaseAll();
@@ -237,6 +243,7 @@ function enterDodge() {
 }
 
 function enterVolleyball() {
+  chess.leave();
   if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   armory.releaseAll();
@@ -244,9 +251,21 @@ function enterVolleyball() {
   volleyball.openLobby();
 }
 
+function enterChess() {
+  if (match.bossMode) leaveBoss();
+  if (match.active) toggleMatch();
+  dodge.stop();
+  volleyball.leave();
+  armory.releaseAll();
+  toys.releaseAll();
+  chess.openLobby();
+}
+
 function leaveDodge() {
   dodge.stop();
   volleyball.leave();
+  chess.leave();
+  desk.setCursor(false);
   toys.releaseAll();
   placeAtSpawn(lastHandsLocal);
 }
@@ -256,6 +275,8 @@ function clearSpot(spot, radius, height) {
 }
 
 function enterBoss(variant) {
+  chess.leave();
+  desk.setCursor(false);
   if (dodge.active || volleyball.active) {
     dodge.stop();
     volleyball.leave();
@@ -385,7 +406,8 @@ function handleToys(dt, hands) {
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
   toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
-  toys.gearOpen = !dodge.active && !volleyball.active;
+  toys.gearOpen = !dodge.active && !volleyball.active && !chess.active;
+  avatar.vest.visible = !chess.active;
   const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
   for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
 
@@ -470,7 +492,7 @@ function play(dt, time, states, handsLocal, alive) {
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld && !dodge.active && !volleyball.active && !match.bossMode) toggleMatch();
+  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !match.bossMode) toggleMatch();
   menuHeld = menu;
   const ride = match.bossMode && Boolean(desk.active ? states[0]?.special : states[0]?.menu);
   if (ride && !rideHeld && alive && hands[0]) toys.giveRide(0, hands[0], desk.active);
@@ -479,7 +501,7 @@ function play(dt, time, states, handsLocal, alive) {
   if (quit && !quitHeld) leaveBoss();
   quitHeld = quit;
   const back = Boolean(states[1]?.back);
-  if (back && !backHeld && (dodge.active || volleyball.active)) leaveDodge();
+  if (back && !backHeld && (dodge.active || volleyball.active || chess.active)) leaveDodge();
   backHeld = back;
   const court = dodge.update(dt, headWorld);
   if (court.teleport) {
@@ -492,6 +514,13 @@ function play(dt, time, states, handsLocal, alive) {
     placeAtSpawn(handsLocal, gym.teleport.spot, gym.teleport.facing);
     gym.teleport = null;
   }
+  chess.pointerOnly = desk.active;
+  const table = chess.update(dt, hands, toys.handVelocity);
+  if (table.teleport) {
+    placeAtSpawn(handsLocal, table.teleport.spot, table.teleport.facing);
+    table.teleport = null;
+  }
+  if (table.finished) leaveDodge();
   crates.update(dt, headWorld);
   destruction.update();
   breakSound -= dt;
@@ -639,7 +668,43 @@ function deskActions() {
   return Boolean(gun || (toy && TRIGGER_TOYS.includes(toy.name)));
 }
 
+function stepChessDesk(dt, time) {
+  desk.setCursor(true);
+  const view = chess.deskView();
+  headLocal.set(0, 1.6, 0);
+  headTurn.setFromEuler(new Euler(view.pitch, 0, 0, 'YXZ'));
+  locomotion.rig.copy(view.position).y -= 1.6;
+  locomotion.yaw = 0;
+  locomotion.velocity.set(0, 0, 0);
+  rig.position.copy(locomotion.rig);
+  rig.rotation.set(0, 0, 0);
+  rigTurn.identity();
+  locomotion.toWorld(headLocal, headWorld);
+  headWorldTurn.copy(headTurn);
+  camera.position.copy(headLocal);
+  camera.quaternion.copy(headTurn);
+  rig.updateMatrixWorld(true);
+  pointer.setFromCamera(desk.mouse, camera);
+  const press = desk.cursorDown && !cursorHeld;
+  const release = !desk.cursorDown && cursorHeld;
+  cursorHeld = desk.cursorDown;
+  chess.pointerGame(pointer.ray.origin, pointer.ray.direction, press, release);
+  const states = desk.hands(dt, headLocal, false);
+  states.forEach((state, side) => state.local.set(side === 0 ? -SEATED_HANDS.x : SEATED_HANDS.x, SEATED_HANDS.y, SEATED_HANDS.z));
+  for (let side = 0; side < 2; side++) locomotion.toWorld(states[side].local, locomotion.hands[side]);
+  const handsLocal = states.map((state) => state.local);
+  lastHandsLocal = handsLocal;
+  play(dt, time, states, handsLocal, true);
+  camera.position.copy(headLocal);
+  camera.quaternion.copy(headTurn);
+}
+
 function stepPC(dt, time) {
+  if (chess.mode === 'game') {
+    stepChessDesk(dt, time);
+    return;
+  }
+  desk.setCursor(false);
   headTurn.copy(desk.look(headLocal, dt));
   if (!started) {
     placeAtSpawn([null, null]);
@@ -687,8 +752,8 @@ function startPC() {
 function deskChanged() {
   const engaged = desk.engaged;
   footer.hidden = engaged;
-  crosshair.hidden = !engaged;
-  stage.style.cursor = engaged ? 'none' : '';
+  stage.style.cursor = desk.cursor ? 'default' : (engaged ? 'none' : '');
+  crosshair.hidden = !engaged || desk.cursor;
   if (!engaged && desk.active) {
     desk.leftDown = false;
     desk.keys.clear();

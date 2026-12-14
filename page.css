@@ -10,3 +10,7 @@ p,li{color:var(--ink)}
 .date{color:var(--muted);margin:0 0 24px}
 a{color:var(--accent)}
 a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+table{width:100%;border-collapse:collapse;margin:8px 0 12px;font-size:16px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid #3a4a2c}
+th{color:var(--muted);font-weight:600}
+td:first-child{width:52%}
