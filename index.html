@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Canopy</title>
 <meta name="claude:search" content="A WebXR virtual reality game for Meta Quest where you play as a slim robot and move only with your arms, like Gorilla Tag, with controllers or hand tracking. The walled low-poly forest arena has climbable trees, a treehouse, ruins, a crate yard, bounce pads, ice, vines, a pool, a weapon rack with a pistol, pump shotgun and assault rifle, a solo deathmatch against five legged robot bots, and CanopyOS for robot color, hats, antennas and eyes. Without a headset the page shows a flyover.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -20,11 +20,23 @@ h1{margin:0;font:400 36px/1.05 "Bowlby One",Impact,sans-serif;letter-spacing:.01
 #enter{font:600 18px Barlow,sans-serif;padding:12px 28px;min-height:48px;border:0;border-radius:3px;background:var(--accent);color:#1f2a17;cursor:pointer}
 #enter:disabled{background:#4a573c;color:#9aa58a;cursor:default}
 #enter:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
-#pc{font:600 18px Barlow,sans-serif;padding:12px 24px;min-height:48px;border:2px solid var(--accent);border-radius:3px;background:transparent;color:var(--ink);cursor:pointer}
-#pc:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#pc,#mobile{font:600 18px Barlow,sans-serif;padding:12px 24px;min-height:48px;border:2px solid var(--accent);border-radius:3px;background:transparent;color:var(--ink);cursor:pointer}
+#pc:focus-visible,#mobile:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 #crosshair{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#f3efe2;box-shadow:0 0 0 1px #1f2a17;pointer-events:none}
 #health{position:fixed;left:16px;bottom:16px;width:256px;height:128px;border:2px solid #1f2a17;pointer-events:none}
-#crosshair[hidden],#health[hidden],footer[hidden]{display:none}
+#touch{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#touch .look{position:absolute;inset:0}
+#touch .stick{position:absolute;left:calc(24px + env(safe-area-inset-left));bottom:24px;width:150px;height:150px;border-radius:50%;background:rgba(31,42,23,.35);border:2px solid rgba(243,239,226,.5)}
+#touch .knob{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:rgba(243,239,226,.75);pointer-events:none}
+#touch .pad{position:absolute;right:calc(18px + env(safe-area-inset-right));bottom:18px;display:grid;grid-template-columns:repeat(3,76px);gap:8px}
+#touch .modes{position:absolute;right:calc(18px + env(safe-area-inset-right));top:14px;display:flex;gap:6px}
+#touch button{font:600 13px Barlow,sans-serif;min-height:54px;padding:0 6px;border:2px solid rgba(243,239,226,.6);border-radius:4px;background:rgba(31,42,23,.55);color:var(--ink);touch-action:none}
+#touch .modes button{min-height:38px;padding:0 10px}
+#touch .big{min-height:72px;font-size:15px}
+#touch.seated .stick,#touch.seated .pad{display:none}
+#touch button.down,#touch button.on{background:var(--accent);border-color:var(--accent);color:#1f2a17}
+body.touching #health{top:12px;bottom:auto;left:calc(12px + env(safe-area-inset-left));width:192px;height:96px}
+#crosshair[hidden],#health[hidden],footer[hidden],#touch[hidden],#pc[hidden],#mobile[hidden]{display:none}
 nav{display:flex;gap:16px;font-size:14px}
 nav a{color:var(--muted)}
 nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -37,11 +49,13 @@ nav a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 <div id="stage"></div>
 <div id="crosshair" hidden></div>
 <canvas id="health" width="256" height="128" hidden></canvas>
+<div id="touch" hidden><div class="look"></div><div class="stick"><div class="knob"></div></div><div class="pad"></div><div class="modes"></div></div>
 <footer>
 <h1>Canopy</h1>
 <p id="status">Checking for a VR headset.</p>
 <button id="enter" type="button" disabled>Enter VR</button>
 <button id="pc" type="button">Try it on PC</button>
+<button id="mobile" type="button" hidden>Try it on mobile</button>
 <nav><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="wcid.html">WCID</a></nav>
 </footer>
 <script type="module" src="./main.js"></script>

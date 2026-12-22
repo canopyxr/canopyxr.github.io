@@ -4,9 +4,10 @@ const LOOK_SPEED = 0.0022;
 const KEY_TURN = 2.2;
 const PITCH_LIMIT = 1.45;
 const WALK = 3.6;
-const RUN = 6;
+export const RUN = 6;
 const JUMP = 7;
 const JAB_TIME = 0.22;
+const STICK_DEAD = 0.12;
 const MAX_MOVE = 200;
 const EDGE = 0.06;
 const REST = [new Vector3(-0.2, -0.27, -0.3), new Vector3(0.2, -0.24, -0.36)];
@@ -23,6 +24,9 @@ export class DeskControls {
     this.cursor = false;
     this.cursorDown = false;
     this.mouse = new Vector2();
+    this.touch = false;
+    this.stick = new Vector2();
+    this.running = false;
     this.outside = true;
     this.pointerX = 0.5;
     this.onChange = null;
@@ -103,7 +107,7 @@ export class DeskControls {
   }
 
   get locked() {
-    return document.pointerLockElement === this.element;
+    return this.touch || document.pointerLockElement === this.element;
   }
 
   get engaged() {
@@ -128,6 +132,7 @@ export class DeskControls {
   }
 
   lock() {
+    if (this.touch) return;
     let request;
     try {
       request = this.element.requestPointerLock({ unadjustedMovement: true });
@@ -180,9 +185,16 @@ export class DeskControls {
   walk(yaw, grounded, velocity) {
     const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? RUN : WALK;
-    const move = new Vector3(strafe, 0, -forward);
-    if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    const sprint = this.running || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const speed = sprint ? RUN : WALK;
+    const tilt = Math.min(1, this.stick.length());
+    let move;
+    if (tilt > STICK_DEAD) {
+      move = new Vector3(this.stick.x, 0, this.stick.y).normalize().multiplyScalar(speed * tilt);
+    } else {
+      move = new Vector3(strafe, 0, -forward);
+      if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    }
     move.applyAxisAngle(new Vector3(0, 1, 0), yaw);
     const blend = grounded ? 1 : 0.08;
     velocity.x += (move.x - velocity.x) * blend;

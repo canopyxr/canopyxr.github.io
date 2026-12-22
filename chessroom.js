@@ -1,6 +1,6 @@
 import * as CANNON from 'cannon-es';
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, ConeGeometry, PlaneGeometry, CircleGeometry, MeshLambertMaterial,
+  Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, ConeGeometry, PlaneGeometry, CircleGeometry,
   MeshBasicMaterial, CanvasTexture, SRGBColorSpace, Vector3, Quaternion, Matrix4, BufferGeometry, BufferAttribute,
 } from 'three';
 import { Chess } from './lib/chess.js';
@@ -9,6 +9,7 @@ import { Bot, buildBody } from './bots.js';
 import { BOTS } from './match.js';
 import { Scoreboard } from './games.js';
 import { solid } from './toys.js';
+import { lambert, piece, labelTexture, span, limb } from './craft.js';
 
 const HALL = new Vector3(0, 0, 600);
 const LOBBY = new Vector3(0, 0, -600);
@@ -42,56 +43,12 @@ const FONT = '"Courier New", monospace';
 const HEIGHTS = { p: 0.058, r: 0.064, n: 0.068, b: 0.074, q: 0.082, k: 0.09 };
 const UP = new Vector3(0, 1, 0);
 
-function lambert(color) {
-  return new MeshLambertMaterial({ color, flatShading: true });
-}
-
-function piece(parent, geometry, material, x, y, z) {
-  const mesh = new Mesh(geometry, material);
-  mesh.position.set(x, y, z);
-  parent.add(mesh);
-  return mesh;
-}
-
 function formatClock(seconds) {
   if (seconds >= 20) {
     const whole = Math.ceil(seconds);
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
   }
   return `0:${String(Math.floor(seconds)).padStart(2, '0')}.${Math.floor((seconds % 1) * 10)}`;
-}
-
-function labelTexture(text, size, width, height, background = '#0d0d0d') {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  context.fillStyle = background;
-  context.fillRect(0, 0, width, height);
-  context.fillStyle = '#f4f2ec';
-  context.font = `bold ${size}px ${FONT}`;
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText(text, width / 2, height / 2);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  return texture;
-}
-
-function span(mesh, from, to) {
-  const direction = to.clone().sub(from);
-  const length = Math.max(direction.length(), 1e-4);
-  mesh.position.copy(from);
-  mesh.scale.set(1, length, 1);
-  mesh.quaternion.setFromUnitVectors(UP, direction.divideScalar(length));
-}
-
-function limb(scene, material, radius) {
-  const geometry = new CylinderGeometry(radius, radius, 1, 6);
-  geometry.translate(0, 0.5, 0);
-  const mesh = new Mesh(geometry, material);
-  scene.add(mesh);
-  return mesh;
 }
 
 function buildPieceModel(type, material) {

@@ -18,13 +18,25 @@ import { Crates } from './crates.js';
 import { Whiteboard } from './whiteboard.js';
 import { Destruction } from './destruction.js';
 import { ChessRoom } from './chessroom.js';
+import { Lab } from './monster.js';
+import { MapMenu } from './mapmenu.js';
+import { MAPS } from './maps.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
-import { DeskControls, POINT, FIST } from './pc.js';
+import { DeskControls, POINT, FIST, RUN } from './pc.js';
+import { TouchControls, prefersTouch } from './touch.js';
 
 const UP = new Vector3(0, 1, 0);
 const SNAP_TURN = Math.PI / 4;
 const UNDERWATER = 0x1f5f73;
+const LAB_HAZE = 0x1b1d1c;
+const LAB_TOP_SPEED = 10;
+const GROUND_BOUNCE = 0x4b5a32;
+const LAB_BOUNCE = 0x9a9d98;
+const SKY_POWER = 1.6;
+const SUN_POWER = 1.8;
+const DARK_SKY = 0.004;
+const PITCH_BLACK = 0x000000;
 const HOLD_VINE = { thumb: 0.9, index: 1, grip: 1 };
 const HOLD_BOT = { thumb: 0.9, index: 1, grip: 1 };
 
@@ -32,6 +44,7 @@ const stage = document.getElementById('stage');
 const enterButton = document.getElementById('enter');
 const statusLine = document.getElementById('status');
 const pcButton = document.getElementById('pc');
+const mobileButton = document.getElementById('mobile');
 const crosshair = document.getElementById('crosshair');
 const footer = document.querySelector('footer');
 const DOWN = new Vector3(0, -1, 0);
@@ -49,6 +62,7 @@ const renderer = new WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(stage.clientWidth, stage.clientHeight);
 renderer.xr.enabled = true;
+renderer.localClippingEnabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 stage.appendChild(renderer.domElement);
 
@@ -56,8 +70,9 @@ const scene = new Scene();
 const sky = new Color(SKY);
 scene.background = sky.clone();
 scene.fog = new Fog(SKY, 28, 75);
-scene.add(new HemisphereLight(0xf4f1e0, 0x4b5a32, 1.6));
-const sun = new DirectionalLight(0xfff1d6, 1.8);
+const skyLight = new HemisphereLight(0xf4f1e0, GROUND_BOUNCE, SKY_POWER);
+scene.add(skyLight);
+const sun = new DirectionalLight(0xfff1d6, SUN_POWER);
 sun.position.set(12, 20, 8);
 scene.add(sun);
 
@@ -93,6 +108,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onBoss: () => enterBoss('walker'),
   onBossTwo: () => enterBoss('flyer'),
   onChess: () => enterChess(),
+  onMonster: () => openMapMenu(),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -122,6 +138,9 @@ destruction.onBreak = (point, color, loud, quiet) => {
 };
 match.destruction = destruction;
 const chess = new ChessRoom({ scene, world, sound, toys });
+const labs = Object.fromEntries(Object.entries(MAPS).map(([key, map]) => [key, new Lab({ scene, world, sound, map })]));
+let lab = labs.lab;
+const mapMenu = new MapMenu({ scene, world, sound });
 crates.onSmash = (center) => {
   armory.clearMarks(center, 0.9);
   toys.effects.clearNear(center, 0.9);
@@ -201,7 +220,7 @@ let snapArmed = true;
 let menuHeld = false;
 let started = false;
 let previousTime = 0;
-let underwater = false;
+let underwater = 'open';
 let backHeld = false;
 let rideHeld = false;
 let quitHeld = false;
@@ -210,6 +229,7 @@ let cursorHeld = false;
 let lastHandsLocal = [null, null];
 let swingVelocities = null;
 const desk = new DeskControls(stage);
+const touchControls = new TouchControls(desk, document.getElementById('touch'));
 const pointer = new Raycaster();
 
 function placeAtSpawn(handsLocal, spot = level.spawn, facing = level.spawnYaw) {
@@ -236,6 +256,8 @@ function toggleMatch() {
 
 function enterDodge() {
   chess.leave();
+  lab.leave();
+  mapMenu.leave();
   if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   armory.releaseAll();
@@ -245,6 +267,8 @@ function enterDodge() {
 
 function enterVolleyball() {
   chess.leave();
+  lab.leave();
+  mapMenu.leave();
   if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   armory.releaseAll();
@@ -253,6 +277,8 @@ function enterVolleyball() {
 }
 
 function enterChess() {
+  lab.leave();
+  mapMenu.leave();
   if (match.bossMode) leaveBoss();
   if (match.active) toggleMatch();
   dodge.stop();
@@ -262,10 +288,40 @@ function enterChess() {
   chess.openLobby();
 }
 
+function openMapMenu() {
+  chess.leave();
+  desk.setCursor(false);
+  if (match.bossMode) leaveBoss();
+  if (match.active) toggleMatch();
+  dodge.stop();
+  volleyball.leave();
+  lab.leave();
+  armory.releaseAll();
+  toys.releaseAll();
+  mapMenu.open();
+}
+
+function enterLab(key = 'lab', dark = false, puzzles = false) {
+  mapMenu.leave();
+  lab.leave();
+  lab = labs[key];
+  chess.leave();
+  desk.setCursor(false);
+  if (match.bossMode) leaveBoss();
+  if (match.active) toggleMatch();
+  dodge.stop();
+  volleyball.leave();
+  armory.releaseAll();
+  toys.releaseAll();
+  lab.enter(dark, puzzles);
+}
+
 function leaveDodge() {
   dodge.stop();
   volleyball.leave();
   chess.leave();
+  lab.leave();
+  mapMenu.leave();
   desk.setCursor(false);
   toys.releaseAll();
   placeAtSpawn(lastHandsLocal);
@@ -277,6 +333,8 @@ function clearSpot(spot, radius, height) {
 
 function enterBoss(variant) {
   chess.leave();
+  lab.leave();
+  mapMenu.leave();
   desk.setCursor(false);
   if (dodge.active || volleyball.active) {
     dodge.stop();
@@ -407,7 +465,7 @@ function handleToys(dt, hands) {
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
   toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
-  toys.gearOpen = !dodge.active && !volleyball.active && !chess.active;
+  toys.gearOpen = !dodge.active && !volleyball.active && !chess.active && !lab.active && !mapMenu.active;
   avatar.vest.visible = !chess.active;
   const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
   for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
@@ -438,19 +496,33 @@ function handleToys(dt, hands) {
 }
 
 function setUnderwater(below) {
-  if (below === underwater) return;
-  underwater = below;
-  if (below) {
+  const air = below ? 'water' : lab.active ? (lab.dark ? 'dark' : 'lab') : 'open';
+  if (air === underwater) return;
+  underwater = air;
+  if (air === 'water') {
     scene.background.set(UNDERWATER);
     scene.fog.color.set(UNDERWATER);
     scene.fog.near = 0.3;
     scene.fog.far = 7;
+  } else if (air === 'dark') {
+    scene.background.set(PITCH_BLACK);
+    scene.fog.color.set(PITCH_BLACK);
+    scene.fog.near = 2;
+    scene.fog.far = 24;
+  } else if (air === 'lab') {
+    scene.background.set(LAB_HAZE);
+    scene.fog.color.set(LAB_HAZE);
+    scene.fog.near = 6;
+    scene.fog.far = 38;
   } else {
     scene.background.copy(sky);
     scene.fog.color.copy(sky);
     scene.fog.near = 28;
     scene.fog.far = 75;
   }
+  skyLight.groundColor.setHex(air === 'lab' || air === 'dark' ? LAB_BOUNCE : GROUND_BOUNCE);
+  skyLight.intensity = air === 'dark' ? DARK_SKY : SKY_POWER;
+  sun.intensity = air === 'dark' ? 0 : SUN_POWER;
 }
 
 function stepVR(dt, frame, time) {
@@ -493,7 +565,7 @@ function play(dt, time, states, handsLocal, alive) {
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !match.bossMode) toggleMatch();
+  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !lab.active && !match.bossMode) toggleMatch();
   menuHeld = menu;
   const ride = match.bossMode && Boolean(desk.active ? states[0]?.special : states[0]?.menu);
   if (ride && !rideHeld && alive && hands[0]) toys.giveRide(0, hands[0], desk.active);
@@ -502,7 +574,7 @@ function play(dt, time, states, handsLocal, alive) {
   if (quit && !quitHeld) leaveBoss();
   quitHeld = quit;
   const back = Boolean(states[1]?.back);
-  if (back && !backHeld && (dodge.active || volleyball.active || chess.active)) leaveDodge();
+  if (back && !backHeld && (dodge.active || volleyball.active || chess.active || lab.active || mapMenu.active)) leaveDodge();
   backHeld = back;
   const court = dodge.update(dt, headWorld);
   if (court.teleport) {
@@ -522,6 +594,14 @@ function play(dt, time, states, handsLocal, alive) {
     table.teleport = null;
   }
   if (table.finished) leaveDodge();
+  const picked = mapMenu.update(hands.map((hand) => hand && hand.position));
+  if (picked.teleport) placeAtSpawn(handsLocal, picked.teleport.spot, picked.teleport.facing);
+  if (picked.chosen) enterLab(picked.chosen.map, picked.chosen.dark, picked.chosen.puzzles);
+  const maxSpeed = desk.active ? RUN : Math.min(settings.maxJumpSpeed, LAB_TOP_SPEED);
+  const view = desk.active ? { fov: camera.fov, aspect: camera.aspect } : null;
+  const labEvents = lab.update(dt, { rig: locomotion.rig, head: headWorld, turn: headWorldTurn, hands, maxSpeed, vrButtons: !desk.active, view });
+  if (labEvents.teleport) placeAtSpawn(handsLocal, labEvents.teleport.spot, labEvents.teleport.facing);
+  if (labEvents.finished) leaveDodge();
   crates.update(dt, headWorld);
   destruction.update();
   breakSound -= dt;
@@ -639,9 +719,15 @@ function reachBoard(forward, toy) {
   desk.reach(toLocal(contact.point.addScaledVector(contact.normal, -0.004).sub(tip)));
 }
 
-function deskActions() {
+function deskActions(dt) {
   const forward = new Vector3(0, 0, -1).applyQuaternion(headWorldTurn);
   const clicks = desk.takeClicks();
+  if (lab.active && lab.puzzleMode) {
+    const used = lab.puzzles.deskUse(dt, headWorld, forward, desk.leftDown, clicks.left);
+    if (used?.hold) desk.reach(toLocal(used.point));
+    else if (used) desk.startJab(toLocal(used.point), POINT);
+    if (used) clicks.left = 0;
+  }
   const gun = armory.gunIn(1);
   const toy = toys.heldItem(1);
   if (clicks.right) {
@@ -659,7 +745,10 @@ function deskActions() {
     if (toy) toys.throwOverride[1] = forward.clone().multiplyScalar(THROW_SPEED).add(new Vector3(0, 1.5, 0));
     desk.grip = false;
   }
-  if (desk.tapped('KeyR') && !armory.quickReload(1) && toy?.name === 'launcher') toy.behavior.reload();
+  if (desk.tapped('KeyR')) {
+    if (lab.active) lab.toggleRadar(1);
+    else if (!armory.quickReload(1) && toy?.name === 'launcher') toy.behavior.reload();
+  }
   if (desk.tapped('KeyE') && toys.gearOpen) {
     const from = headWorld.clone().addScaledVector(forward, 0.45).add(new Vector3(0, -0.15, 0));
     toys.throwGrenade(from, forward.clone().multiplyScalar(12).add(new Vector3(0, 2.5, 0)));
@@ -726,7 +815,7 @@ function stepPC(dt, time) {
   rigTurn.setFromAxisAngle(UP, locomotion.yaw);
   locomotion.toWorld(headLocal, headWorld);
   headWorldTurn.copy(rigTurn).multiply(headTurn);
-  const triggerHeld = alive && deskActions();
+  const triggerHeld = alive && deskActions(dt);
   const states = desk.hands(dt, headLocal, triggerHeld);
   for (let side = 0; side < 2; side++) locomotion.toWorld(states[side].local, locomotion.hands[side]);
   const handsLocal = states.map((state) => state.local);
@@ -755,6 +844,7 @@ function deskChanged() {
   footer.hidden = engaged;
   stage.style.cursor = desk.cursor ? 'default' : (engaged ? 'none' : '');
   crosshair.hidden = !engaged || desk.cursor;
+  touchControls.seat(desk.cursor);
   if (!engaged && desk.active) {
     desk.leftDown = false;
     desk.keys.clear();
@@ -765,6 +855,17 @@ function deskChanged() {
 desk.onChange = deskChanged;
 document.addEventListener('pointerlockchange', deskChanged);
 pcButton.addEventListener('click', startPC);
+mobileButton.addEventListener('click', () => {
+  desk.touch = true;
+  startPC();
+  touchControls.show(true);
+  deskChanged();
+});
+const screenName = prefersTouch() ? 'mobile' : 'PC';
+if (prefersTouch()) {
+  pcButton.hidden = true;
+  mobileButton.hidden = false;
+}
 
 function stepPreview(dt, time) {
   headLocal.set(0, 1.55, 0);
@@ -815,6 +916,8 @@ window.addEventListener('resize', onResize);
 async function enterVR() {
   if (document.pointerLockElement) document.exitPointerLock();
   desk.active = false;
+  desk.touch = false;
+  touchControls.show(false);
   armory.steady = false;
   settings.bodyDrop = VR_BODY.drop;
   settings.bodyRadius = VR_BODY.radius;
@@ -850,12 +953,12 @@ async function enterVR() {
 async function checkSupport() {
   camera.layers.enable(HIDDEN_IN_FIRST_PERSON);
   if (!navigator.xr) {
-    statusLine.textContent = 'Open this page in the Quest browser to play in VR, or try it on PC.';
+    statusLine.textContent = `Open this page in the Quest browser to play in VR, or try it on ${screenName}.`;
     return;
   }
   const supported = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
   if (!supported) {
-    statusLine.textContent = 'No VR headset found. Open this page in the Quest browser, or try it on PC.';
+    statusLine.textContent = `No VR headset found. Open this page in the Quest browser, or try it on ${screenName}.`;
     return;
   }
   statusLine.textContent = 'Headset found. Put it on and press Enter VR.';

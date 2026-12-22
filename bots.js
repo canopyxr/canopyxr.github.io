@@ -179,6 +179,7 @@ export class Bot {
     this.hit = makeHit();
     this.second = makeHit();
     this.desired = new Vector3();
+    this.speed = SPEED;
     this.parts = {};
     for (const [name, spec] of Object.entries(PARTS)) {
       this.parts[name] = { name, ...spec, hp: spec.max, attached: true, group: this.groups[name], material: this.materials[name], world: new Vector3() };
@@ -612,7 +613,7 @@ export class Bot {
     const { velocity } = this;
     if (this.grounded && !this.leaping) {
       const blend = Math.min(1, dt * 10);
-      const speed = this.limping ? SPEED * 0.45 : SPEED;
+      const speed = this.limping ? this.speed * 0.45 : this.speed;
       velocity.x += (this.desired.x * speed - velocity.x) * blend;
       velocity.z += (this.desired.z * speed - velocity.z) * blend;
     }

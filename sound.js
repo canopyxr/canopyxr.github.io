@@ -372,6 +372,94 @@ export class Sound {
     const notes = rising ? [660, 880] : [880, 520];
     notes.forEach((pitch, index) => this.ring(time + index * 0.09, this.master, pitch, 0.12, 0.18, 'triangle'));
   }
+  async loadClip(url) {
+    if (!this.context) return null;
+    const response = await fetch(url);
+    return this.context.decodeAudioData(await response.arrayBuffer());
+  }
+
+  startLoop(clip, position, reach, fadeIn) {
+    const context = this.context;
+    const source = context.createBufferSource();
+    source.buffer = clip;
+    source.loop = true;
+    source.loopStart = 0.05;
+    source.loopEnd = clip.duration - 0.05;
+    const panner = new PannerNode(context, { panningModel: 'HRTF', distanceModel: 'linear', refDistance: 1, maxDistance: reach, rolloffFactor: 1 });
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, context.currentTime);
+    gain.gain.linearRampToValueAtTime(1, context.currentTime + fadeIn);
+    source.connect(gain).connect(panner).connect(this.master);
+    source.start(context.currentTime, 0.05);
+    const loop = { source, panner, gain };
+    this.moveLoop(loop, position);
+    return loop;
+  }
+
+  moveLoop(loop, position) {
+    const time = this.context.currentTime;
+    loop.panner.positionX.setTargetAtTime(position.x, time, 0.05);
+    loop.panner.positionY.setTargetAtTime(position.y, time, 0.05);
+    loop.panner.positionZ.setTargetAtTime(position.z, time, 0.05);
+  }
+
+  setLoopLevel(loop, level) {
+    loop.gain.gain.setTargetAtTime(level, this.context.currentTime, 0.04);
+  }
+
+  stopLoop(loop) {
+    loop.source.stop();
+    loop.panner.disconnect();
+  }
+
+  ping(position, closeness) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    const out = this.at(position);
+    const pitch = 700 + closeness * 700;
+    this.ring(time, out, pitch, 0.12 + closeness * 0.1, 0.12, 'sine');
+    this.ring(time, out, pitch * 2, 0.03, 0.08, 'sine');
+  }
+
+  scream() {
+    if (!this.context) return;
+    const context = this.context;
+    const time = context.currentTime;
+    const shaper = context.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * 6);
+    }
+    shaper.curve = curve;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(0.9, time + 0.03);
+    gain.gain.setValueAtTime(0.9, time + 0.9);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 1.5);
+    shaper.connect(gain).connect(this.master);
+    for (const [pitch, detune] of [[520, 0], [523, 12], [780, -9], [1040, 7]]) {
+      const tone = context.createOscillator();
+      tone.type = 'sawtooth';
+      tone.detune.value = detune;
+      tone.frequency.setValueAtTime(pitch * 0.7, time);
+      tone.frequency.exponentialRampToValueAtTime(pitch * 1.35, time + 0.12);
+      tone.frequency.exponentialRampToValueAtTime(pitch * 0.55, time + 1.5);
+      const wobble = context.createOscillator();
+      wobble.frequency.value = 23 + Math.random() * 8;
+      const depth = context.createGain();
+      depth.gain.value = pitch * 0.06;
+      wobble.connect(depth).connect(tone.frequency);
+      tone.connect(shaper);
+      tone.start(time);
+      wobble.start(time);
+      tone.stop(time + 1.55);
+      wobble.stop(time + 1.55);
+    }
+    this.burst(time, this.master, { frequency: 2400, type: 'bandpass', q: 0.6, level: 1.4, decay: 1.2 });
+    this.burst(time, this.master, { frequency: 120, type: 'lowpass', level: 2.2, decay: 0.6 });
+  }
+
   capture(position) {
     if (!this.context) return;
     const time = this.context.currentTime;
@@ -538,6 +626,13 @@ export class Sound {
     const out = this.at(position);
     this.ring(time, out, big ? 1760 : 1320, 0.2, 0.5);
     this.ring(time, out, big ? 2640 : 1980, 0.08, 0.35);
+  }
+
+  rumble(duration) {
+    if (!this.context) return;
+    const time = this.context.currentTime;
+    this.ring(time, this.master, 55, 0.25, duration, 'sawtooth', 0.9);
+    this.burst(time, this.master, { frequency: 160, type: 'lowpass', level: 0.6, decay: Math.min(duration, 1.2) });
   }
 
   buzzer() {
