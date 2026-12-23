@@ -6,7 +6,7 @@ import { BoxCollider, makeHit } from './physics.js';
 import { Bot } from './bots.js';
 import { BOTS } from './match.js';
 import { lambert, piece, labelTexture } from './craft.js';
-import { Ape, ModelApe, Nurse, Sludge, Butcher, Mutation, monsterSkin, buildMonsterHead, modelHead, nurseHead, sludgeHead, burntHead, mutantHead } from './creature.js';
+import { ModelApe, PaleApe, paleHead, DiamondFred, dressFred, Nurse, SludgeApe, Butcher, Mutation, monsterSkin, modelHead, nurseHead, sludgeHead, burntHead, mutantHead } from './creature.js';
 import { MawCreature, Husk, buildMaw, openMaw } from './mimic.js';
 import { Angel, stoneSkin, buildAngelHead } from './angel.js';
 import { LabDecor } from './labdecor.js';
@@ -15,22 +15,24 @@ import { Crawler, crawlerSkin, buildCrawlerHead, snapMandibles } from './crawler
 import { Puzzles } from './puzzles.js';
 import { mallLayout, FRONT_TOP } from './mall.js';
 import { backdoorsLayout } from './staff.js';
+import { backroomsLayout, buildBackroomsShell, buildBoxStacks, Walkways } from './backrooms.js';
 
 const CELL = 4;
 const WALL_HEIGHT = 4;
 const HOLD = 2.1;
 const CATCH = 1.35;
-const FAST_SHARE = 0.5;
-const MUTATION_ESCAPE = 0.95;
+const FAST_SHARE = 0.25;
+const MUTATION_ESCAPE = 0.5;
 const SIGHT_RANGE = 32;
 const NEAR_RANGE = 7;
 const MEMORY = 4;
-const VOICE_REACH = 10;
-const VOICE_FADE_IN = 2.5;
+export const VOICE_REACH = 10;
+export const VOICE_REACHES = { fred: 45 };
+export const VOICE_FADE_IN = 2.5;
 const STATIC_RANGE = 14;
 const STATIC_FULL = 1.6;
 const STATIC_MOST = 0.65;
-const SCARE_TIME = 1.6;
+const SCARE_TIME = 2;
 const REST_AFTER_CATCH = 3;
 const BOT_COUNT = 6;
 const BOT_RESPAWN = 5;
@@ -73,8 +75,12 @@ const FAR_AWAY = 25;
 const UP_SETTLE = 0.4;
 const STANDING_HEAD = 0.8;
 const DOWN = new Vector3(0, -1, 0);
-const VOICES = { ape: 'lib/monster-voice.mp3', pale: 'lib/pale-voice.mp3', nurse: 'lib/nurse-voice.mp3', sludge: 'lib/sludge-voice.mp3', chainsaw: 'lib/chainsaw-idle.mp3', engine: 'lib/chainsaw-engine.mp3', mutation: 'lib/mutation-voice.mp3', mimic: 'lib/mimic-voice.mp3', angel: 'lib/angel-voice.mp3', crawler: 'lib/crawler-voice.mp3' };
+export const VOICES = { ape: 'lib/monster-voice.mp3', fred: 'lib/fred-voice.mp3', pale: 'lib/pale-voice.mp3', nurse: 'lib/nurse-voice.mp3', sludge: 'lib/sludge-voice.mp3', chainsaw: 'lib/chainsaw-idle.mp3', engine: 'lib/chainsaw-engine.mp3', mutation: 'lib/mutation-voice.mp3', mimic: 'lib/mimic-voice.mp3', angel: 'lib/angel-voice.mp3', crawler: 'lib/crawler-voice.mp3' };
 const CRAWLER_RUSH = 1.1;
+export const IDLE_PACE = 0.5;
+export const GRIP = 1.15;
+export const GRIPS = { fred: 2.1, crawler: 0.75, angel: 1.4 };
+export const FEED_TIME = 0.8;
 const DOOR_DEPTH = CELL / 2;
 const DOOR_LANE = 0.35;
 const DOOR_CLOSE = 1.0;
@@ -95,6 +101,7 @@ const SCREEN_HOLD = new Vector3(0.13, -0.16, -0.36);
 function buildGrid(map) {
   if (map.layout === 'mall') return mallLayout(map);
   if (map.layout === 'backdoors') return backdoorsLayout(map);
+  if (map.layout === 'backrooms') return backroomsLayout(map);
   const grid = Array.from({ length: map.rows }, () => Array(map.columns).fill('#'));
   for (const row of map.corridorRows) for (let column = 1; column < map.columns - 1; column++) grid[row][column] = '.';
   for (const column of map.corridorColumns) for (let row = 1; row < map.rows - 1; row++) grid[row][column] = '.';
@@ -350,19 +357,7 @@ export class Lab {
     }
   }
 
-  build() {
-    this.built = true;
-    const { grid, rooms, lobby, corridorRows, corridorColumns, corridorRuns, court } = buildGrid(this.map);
-    this.grid = grid;
-    this.lobbyRect = lobby;
-    this.height = this.map.height ?? WALL_HEIGHT;
-    this.roomHeight = court ? FRONT_TOP : this.height;
-    this.group = new Group();
-    this.group.visible = false;
-    this.scene.add(this.group);
-    const width = this.map.columns * CELL;
-    const depth = this.map.rows * CELL;
-
+  buildShell(grid, rooms, lobby, width, depth) {
     const floorTexture = tileTexture(...this.map.floor);
     floorTexture.repeat.set(this.map.columns, this.map.rows);
     const floor = new Mesh(new PlaneGeometry(width, depth), new MeshLambertMaterial({ map: floorTexture }));
@@ -409,6 +404,25 @@ export class Lab {
     this.flickerTimer = 0;
     this.group.add(new Mesh(mergeBoxes(lamps), this.lampMaterial));
     this.group.add(new Mesh(mergeBoxes(alarms), new MeshBasicMaterial({ color: 0xc81e1e })));
+  }
+
+  build() {
+    this.built = true;
+    const { grid, rooms, lobby, corridorRows, corridorColumns, corridorRuns, court } = buildGrid(this.map);
+    this.grid = grid;
+    this.lobbyRect = lobby;
+    this.height = this.map.height ?? WALL_HEIGHT;
+    this.roomHeight = court ? FRONT_TOP : this.height;
+    this.group = new Group();
+    this.group.visible = false;
+    this.scene.add(this.group);
+    const width = this.map.columns * CELL;
+    const depth = this.map.rows * CELL;
+
+    if (this.map.layout === 'backrooms') {
+      buildBackroomsShell(this, { grid, lobby });
+      this.walkways = new Walkways(this);
+    } else this.buildShell(grid, rooms, lobby, width, depth);
 
     this.decor = new LabDecor(this, {
       cell: CELL,
@@ -461,8 +475,9 @@ export class Lab {
     this.groundHit = makeHit();
     this.teamHit = makeHit();
     this.findDoors([...rooms, lobby]);
-    this.buildPerches();
-    this.ape = { kind: 'ape', body: new ModelApe(this.scene) };
+    if (this.map.perches === 'boxes') buildBoxStacks(this, rooms);
+    else if (this.map.perches !== false) this.buildPerches();
+    this.ape = this.map.monster === 'fred' ? { kind: 'fred', body: new DiamondFred(this.scene) } : { kind: 'ape', body: new ModelApe(this.scene) };
     this.ape.body.show(false);
     const skin = monsterSkin();
     this.mimics = BOTS.slice(BOT_COUNT, BOT_COUNT + MIMIC_COUNT).map((entry) => {
@@ -473,9 +488,9 @@ export class Lab {
     this.angel = { kind: 'angel', body: new Angel(this.scene) };
     this.angel.body.show(false);
     this.crawler = { kind: 'crawler', body: new Crawler(this.scene), rush: CRAWLER_RUSH };
-    this.pale = { kind: 'pale', body: new Ape(this.scene, 'pale') };
+    this.pale = { kind: 'pale', body: new PaleApe(this.scene) };
     this.pale.body.show(false);
-    this.sludge = { kind: 'sludge', body: new Sludge(this.scene) };
+    this.sludge = { kind: 'sludge', body: new SludgeApe(this.scene) };
     this.sludge.body.show(false);
     this.butcher = { kind: 'chainsaw', body: new Butcher(this.scene) };
     this.butcher.body.show(false);
@@ -558,7 +573,7 @@ export class Lab {
 
   awake(hunter) {
     if (hunter.off) return false;
-    return hunter.kind === 'ape' || hunter.state !== 'hidden';
+    return hunter.kind === 'ape' || hunter.kind === 'fred' || hunter.state !== 'hidden';
   }
 
   buildRadar() {
@@ -758,8 +773,14 @@ export class Lab {
     head.scale.setScalar(1.3);
     head.visible = false;
     ready.then(() => this.onTop(head));
+    const fred = modelHead(dressFred);
+    this.scareFred = fred.head;
+    fred.head.scale.setScalar(1.3);
+    fred.head.visible = false;
+    fred.ready.then(() => this.onTop(fred.head));
     this.overlay.add(head);
-    const pale = buildMonsterHead(monsterSkin('pale'));
+    this.overlay.add(fred.head);
+    const pale = paleHead();
     this.scarePale = pale.head;
     const nurse = nurseHead();
     this.scareNurse = nurse.head;
@@ -769,7 +790,7 @@ export class Lab {
     this.scareBurnt = burnt.head;
     const mutant = mutantHead();
     this.scareMutant = mutant.head;
-    this.scareJaws = [pale.jaw, nurse.jaw, sludge.jaw, burnt.jaw, mutant.jaw];
+    this.scareJaws = [nurse.jaw, burnt.jaw, mutant.jaw];
     mutant.head.scale.setScalar(1.35);
     mutant.head.visible = false;
     this.onTop(mutant.head);
@@ -780,7 +801,7 @@ export class Lab {
     this.overlay.add(burnt.head);
     sludge.head.scale.setScalar(1.3);
     sludge.head.visible = false;
-    this.onTop(sludge.head);
+    sludge.ready.then(() => this.onTop(sludge.head));
     this.overlay.add(sludge.head);
     nurse.head.scale.setScalar(1.3);
     nurse.head.visible = false;
@@ -788,7 +809,7 @@ export class Lab {
     this.overlay.add(nurse.head);
     pale.head.scale.setScalar(1.3);
     pale.head.visible = false;
-    this.onTop(pale.head);
+    pale.ready.then(() => this.onTop(pale.head));
     this.overlay.add(pale.head);
     const { maw, lips } = buildMaw(monsterSkin());
     this.scareMaw = maw;
@@ -890,7 +911,7 @@ export class Lab {
     this.puzzleMode = puzzles;
     this.botButton.visible = !puzzles;
     for (const hunter of this.hunters) {
-      hunter.off = puzzles && hunter !== this.ape;
+      hunter.off = (puzzles || Boolean(this.map.monster)) && hunter !== this.ape;
       if (!hunter.off) continue;
       hunter.body.show(false);
       if (hunter.husk) hunter.husk.root.visible = false;
@@ -989,18 +1010,18 @@ export class Lab {
     this.pressed = touching;
   }
 
-  loopFor(path, position) {
+  loopFor(path, position, reach = VOICE_REACH) {
     if (!this.clips[path]) {
       this.clips[path] = { clip: null };
       this.sound.loadClip(path).then((clip) => { this.clips[path].clip = clip; });
     }
     const { clip } = this.clips[path];
-    return clip ? this.sound.startLoop(clip, position, VOICE_REACH, VOICE_FADE_IN) : null;
+    return clip ? this.sound.startLoop(clip, position, reach, VOICE_FADE_IN) : null;
   }
 
   voiceFor(hunter) {
     if (!this.sound.context || !this.awake(hunter)) return;
-    if (!hunter.voice) hunter.voice = this.loopFor(VOICES[hunter.kind], hunter.body.position);
+    if (!hunter.voice) hunter.voice = this.loopFor(VOICES[hunter.kind], hunter.body.position, VOICE_REACHES[hunter.kind]);
     if (hunter === this.butcher && !hunter.engine) hunter.engine = this.loopFor(VOICES.engine, hunter.body.position);
   }
 
@@ -1043,7 +1064,7 @@ export class Lab {
     this.decor.update(dt);
     this.flicker(dt);
     if (this.scare) this.runScare(dt);
-    else if (this.puzzleMode) this.runHunter(this.ape, dt, feet, maxSpeed, up);
+    else if (this.puzzleMode || this.map.monster) this.runHunter(this.ape, dt, feet, maxSpeed, up);
     else {
       this.runHunter(this.ape, dt, feet, maxSpeed, up);
       if (!this.scare) this.runHunter(this.crawler, dt, feet, maxSpeed, up);
@@ -1089,7 +1110,9 @@ export class Lab {
     const from = hunter.body.position;
     const distance = Math.hypot(position.x - from.x, position.z - from.z);
     if (distance < NEAR_RANGE) return true;
-    return distance < SIGHT_RANGE && this.clearLine(from, this.doorFront(position) ?? position, false, true);
+    const seen = this.doorFront(position) ?? position;
+    if (distance >= SIGHT_RANGE) return false;
+    return this.walkways ? this.walkways.sees(from, seen) : this.clearLine(from, seen, false, true);
   }
 
   playerFree(feet) {
@@ -1117,6 +1140,12 @@ export class Lab {
 
   runHunter(hunter, dt, feet, maxSpeed, up) {
     const { body } = hunter;
+    if (hunter.feeding > 0) {
+      hunter.feeding -= dt;
+      body.walkArms(dt, 0);
+      body.pose(1);
+      return;
+    }
     hunter.think -= dt;
     if (hunter.think <= 0) {
       hunter.think = THINK;
@@ -1128,7 +1157,7 @@ export class Lab {
       const hunting = !hunter.target && hunter.memory > 0;
       if (!hunter.target && !hunting && (!hunter.goal || body.position.distanceTo(hunter.goal) < 2)) hunter.goal = hunter.roam ? hunter.roam() : this.randomCell();
       const goal = hunter.target ? hunter.target.position : hunting ? hunter.lastSeen : hunter.goal;
-      hunter.field = this.field(goal, false);
+      hunter.field = this.walkways ? this.walkways.field(goal) : this.field(goal, false);
       hunter.home = this.field(body.position, true);
     }
     hunter.memory -= dt;
@@ -1137,8 +1166,8 @@ export class Lab {
     if (hunting && body.position.distanceTo(hunter.lastSeen) < 1.5) hunter.memory = 0;
     if (!target && !hunting && !hunter.goal) hunter.goal = this.randomCell();
     const goal = target ? (target.actor === 'player' ? feet : target.actor.bot.position) : hunting ? hunter.lastSeen : hunter.goal;
-    const direction = this.heading(body.position, goal, hunter.field, false);
-    let speed = maxSpeed * (hunter.rush ?? 1);
+    const direction = this.walkways ? this.walkways.heading(body.position, goal, hunter.field) : this.heading(body.position, goal, hunter.field, false);
+    let speed = maxSpeed * (hunter.rush ?? 1) * (target || hunting ? 1 : IDLE_PACE);
     const distance = Math.hypot(goal.x - body.position.x, goal.z - body.position.z);
     const onPlayer = target?.actor === 'player';
     if (onPlayer && !hunter.rush && this.playerSpeed >= maxSpeed * (hunter.escape ?? FAST_SHARE) && distance < HOLD) {
@@ -1276,7 +1305,7 @@ export class Lab {
     const direction = this.heading(body.position, goal, angel.field, false);
     const distance = Math.hypot(goal.x - body.position.x, goal.z - body.position.z);
     const onPlayer = target?.actor === 'player';
-    const speed = onPlayer && up && distance < PERCH_WAIT ? 0 : ANGEL_RUSH;
+    const speed = onPlayer && up && distance < PERCH_WAIT ? 0 : ANGEL_RUSH * (target || hunting ? 1 : IDLE_PACE);
     const before = body.position.clone();
     body.walk(dt, this.world, direction, speed);
     if (this.inLobby(body.position)) body.position.copy(before);
@@ -1320,6 +1349,7 @@ export class Lab {
   startScare(hunter) {
     this.scare = { clock: 0, hunter };
     this.scareHead.visible = hunter.kind === 'ape';
+    this.scareFred.visible = hunter.kind === 'fred';
     this.scarePale.visible = hunter.kind === 'pale';
     this.scareNurse.visible = hunter.kind === 'nurse';
     this.scareSludge.visible = hunter.kind === 'sludge';
@@ -1339,7 +1369,7 @@ export class Lab {
     scare.clock += dt;
     const lunge = Math.min(1, scare.clock / 0.15);
     const shake = 0.025 * (1 - Math.min(1, scare.clock / SCARE_TIME));
-    const model = { ape: this.scareHead, pale: this.scarePale, nurse: this.scareNurse, sludge: this.scareSludge, chainsaw: this.scareBurnt, mutation: this.scareMutant, mimic: this.scareMaw, angel: this.scareFace, crawler: this.scareBug }[scare.hunter.kind];
+    const model = { ape: this.scareHead, fred: this.scareFred, pale: this.scarePale, nurse: this.scareNurse, sludge: this.scareSludge, chainsaw: this.scareBurnt, mutation: this.scareMutant, mimic: this.scareMaw, angel: this.scareFace, crawler: this.scareBug }[scare.hunter.kind];
     model.position.set((Math.random() - 0.5) * shake, 0.1 + (Math.random() - 0.5) * shake, -1.6 + lunge * 0.85);
     model.rotation.set(0, Math.PI, (Math.random() - 0.5) * 0.08);
     if (model === this.scareMaw) model.position.y = -0.05;
@@ -1361,6 +1391,7 @@ export class Lab {
     if (scare.clock < SCARE_TIME) return;
     this.scare = null;
     this.scareHead.visible = false;
+    this.scareFred.visible = false;
     this.scarePale.visible = false;
     this.scareNurse.visible = false;
     this.scareSludge.visible = false;
@@ -1430,7 +1461,10 @@ export class Lab {
 
   catchBot(hunter, entry) {
     entry.bot.alive = false;
-    entry.bot.root.visible = false;
+    if (this.mauler) {
+      this.mauler.grab(entry.bot, hunter.body, GRIPS[hunter.kind] ?? GRIP);
+      hunter.feeding = FEED_TIME;
+    } else entry.bot.root.visible = false;
     entry.state = 'dead';
     entry.timer = BOT_RESPAWN;
     if (this.puzzleMode) {

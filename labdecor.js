@@ -1231,6 +1231,7 @@ const THEMES = {
   security: { name: 'SECURITY', floor: () => floorTexture('#4f5a62', '#46505a', 0, 900), walls: [cctvWall, filingWall, staffLockers], islands: [cubicles, meetingTable, cubicles], corner: plant, posters: ['CAMERA 7 OFFLINE', 'LOG ALL INCIDENTS'], clutter: 'paper' },
   waste: { name: 'WASTE ROOM', floor: () => floorTexture('#6f6b62', '#5a564e', 1, 900), walls: [binRow, compactor], islands: [dumpster, dumpster, dumpster], corner: barrels, posters: ['RECYCLE CARDBOARD', 'KEEP LIDS CLOSED'], clutter: 'trail' },
   workshop: { name: 'MAINTENANCE', floor: () => floorTexture('#76746d', '#5f5d57', 1, 700), walls: [workbench], islands: [toolTable, toolTable, toolTable], corner: gasCylinders, posters: ['WEAR EAR PROTECTION', 'RETURN ALL TOOLS'], clutter: 'cable' },
+  backroom: { name: '', walls: [() => {}] },
   breakroom: { name: 'BREAK ROOM', floor: () => checkerTexture('#e7e1d2', '#a9483c'), walls: [vendingWall, kitchenWall, noticeBench], islands: [breakTable, breakTable, breakTable], corner: plant, posters: ['LABEL YOUR FOOD', 'NO SLEEPING HERE'], clutter: 'paper' },
 };
 
@@ -1375,7 +1376,7 @@ export class LabDecor {
       this.flat.add(lid);
       this.world.add(new BoxCollider(middle.clone().setY(this.roomHeight + 0.15), new Vector3(width, 0.3, depth), undefined, 'metal'));
     }
-    for (const [row, column, dx, dz] of [[top + 1, left + 1, -1, -1], [bottom - 1, right - 1, 1, 1]]) {
+    for (const [row, column, dx, dz] of theme.corner ? [[top + 1, left + 1, -1, -1], [bottom - 1, right - 1, 1, 1]] : []) {
       const spot = lab.center(row, column).add(new Vector3(dx * 1.1, 0, dz * 1.1));
       theme.corner(this.item(spot.x, spot.z, 0), m);
     }
@@ -1399,6 +1400,7 @@ export class LabDecor {
       const kind = lab.kind(row, column);
       if (kind === '#') continue;
       const center = lab.center(row, column);
+      if (this.map.plainDoorways && kind !== 'D') continue;
       if (this.court && kind !== 'D') {
         const it = this.item(center.x, center.z, 0);
         const tall = this.wallHeight - this.roomHeight;

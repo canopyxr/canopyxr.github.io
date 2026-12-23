@@ -25,6 +25,8 @@ import { MAPS } from './maps.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
 import { DeskControls, POINT, FIST, RUN } from './pc.js';
+import { Sandbox } from './sandbox.js';
+import { Mauler } from './wreck.js';
 import { TouchControls, prefersTouch } from './touch.js';
 
 const UP = new Vector3(0, 1, 0);
@@ -113,6 +115,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onChess: () => enterChess(),
   onMonster: () => openMapMenu(),
   onTag: () => openMapMenu('tag'),
+  onSandbox: () => enterSandbox(),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -235,9 +238,13 @@ let lastHandsLocal = [null, null];
 let swingVelocities = null;
 const desk = new DeskControls(stage);
 const touchControls = new TouchControls(desk, document.getElementById('touch'));
+const mauler = new Mauler({ scene, world, sound });
+mauler.effects = toys.effects;
+for (const each of Object.values(labs)) each.mauler = mauler;
+const sandbox = new Sandbox({ scene, world, sound, toys, armory, match, mauler, desk });
 const pointer = new Raycaster();
 
-function placeAtSpawn(handsLocal, spot = level.spawn, facing = level.spawnYaw) {
+function placeAtSpawn(handsLocal, spot = sandbox.active ? sandbox.spawnSpot() : level.spawn, facing = sandbox.active ? 0 : level.spawnYaw) {
   const yaw = facing - avatar.facing(headTurn);
   const offset = new Vector3(headLocal.x, 0, headLocal.z).applyAxisAngle(UP, yaw);
   locomotion.reset(spot.clone().sub(offset), yaw, headLocal, handsLocal);
@@ -249,6 +256,10 @@ function pistolAhead(spot, facing) {
 }
 
 function toggleMatch() {
+  if (sandbox.active) {
+    sandbox.leave();
+    placeAtSpawn(lastHandsLocal);
+  }
   if (match.bossMode) {
     leaveBoss();
     return;
@@ -260,6 +271,7 @@ function toggleMatch() {
 }
 
 function enterDodge() {
+  sandbox.leave();
   tag.leave();
   chess.leave();
   lab.leave();
@@ -272,6 +284,7 @@ function enterDodge() {
 }
 
 function enterVolleyball() {
+  sandbox.leave();
   tag.leave();
   chess.leave();
   lab.leave();
@@ -284,6 +297,7 @@ function enterVolleyball() {
 }
 
 function enterChess() {
+  sandbox.leave();
   tag.leave();
   lab.leave();
   mapMenu.leave();
@@ -297,6 +311,7 @@ function enterChess() {
 }
 
 function openMapMenu(page = 'mode') {
+  sandbox.leave();
   tag.leave();
   chess.leave();
   desk.setCursor(false);
@@ -310,7 +325,25 @@ function openMapMenu(page = 'mode') {
   mapMenu.open(page);
 }
 
+function enterSandbox() {
+  tag.leave();
+  mapMenu.leave();
+  lab.leave();
+  chess.leave();
+  desk.setCursor(false);
+  if (match.bossMode) leaveBoss();
+  if (match.active) toggleMatch();
+  dodge.stop();
+  volleyball.leave();
+  armory.releaseAll();
+  toys.releaseAll();
+  const { spot, facing } = sandbox.enter();
+  placeAtSpawn(lastHandsLocal, spot, facing);
+  computer.draw();
+}
+
 function enterTag(rule) {
+  sandbox.leave();
   mapMenu.leave();
   lab.leave();
   chess.leave();
@@ -325,6 +358,7 @@ function enterTag(rule) {
 }
 
 function enterLab(key = 'lab', dark = false, puzzles = false, team = false) {
+  sandbox.leave();
   tag.leave();
   mapMenu.leave();
   lab.leave();
@@ -341,6 +375,7 @@ function enterLab(key = 'lab', dark = false, puzzles = false, team = false) {
 }
 
 function leaveDodge() {
+  sandbox.leave();
   tag.leave();
   avatar.tint(null);
   dodge.stop();
@@ -358,6 +393,7 @@ function clearSpot(spot, radius, height) {
 }
 
 function enterBoss(variant) {
+  sandbox.leave();
   tag.leave();
   chess.leave();
   lab.leave();
@@ -588,14 +624,16 @@ function play(dt, time, states, handsLocal, alive) {
   headWorldTurn.copy(rigTurn).multiply(headTurn);
   if (alive) playMovementSounds(time);
 
-  const hands = alive ? handInputs(states) : noHands;
+  const maxSpeed = desk.active ? RUN : Math.min(settings.maxJumpSpeed, LAB_TOP_SPEED);
+  const sandboxed = sandbox.update(dt, { head: headWorld, turn: headWorldTurn, hands: alive ? handInputs(states) : noHands, states, maxSpeed, vr: !desk.active });
+  const hands = sandboxed.hands;
   const poses = handleToys(dt, hands);
   locomotion.thrust.copy(toys.thrust);
   const free = [0, 1].map((side) => !armory.held[side] && !toys.busy(side) && !match.carried[side]);
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !lab.active && !tag.active && !match.bossMode) toggleMatch();
+  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !lab.active && !tag.active && !match.bossMode && !sandbox.active) toggleMatch();
   menuHeld = menu;
   const ride = match.bossMode && Boolean(desk.active ? states[0]?.special : states[0]?.menu);
   if (ride && !rideHeld && alive && hands[0]) toys.giveRide(0, hands[0], desk.active);
@@ -604,7 +642,8 @@ function play(dt, time, states, handsLocal, alive) {
   if (quit && !quitHeld) leaveBoss();
   quitHeld = quit;
   const back = Boolean(states[1]?.back);
-  if (back && !backHeld && (dodge.active || volleyball.active || chess.active || lab.active || mapMenu.active || tag.active)) leaveDodge();
+  if (back && !backHeld && (dodge.active || volleyball.active || chess.active || lab.active || mapMenu.active || tag.active || sandbox.active)) leaveDodge();
+  if (sandboxed.leave) leaveDodge();
   backHeld = back;
   const court = dodge.update(dt, headWorld);
   if (court.teleport) {
@@ -628,7 +667,6 @@ function play(dt, time, states, handsLocal, alive) {
   if (picked.teleport) placeAtSpawn(handsLocal, picked.teleport.spot, picked.teleport.facing);
   if (picked.chosen?.tag) enterTag(picked.chosen.tag);
   else if (picked.chosen) enterLab(picked.chosen.map, picked.chosen.dark, picked.chosen.puzzles, picked.chosen.team);
-  const maxSpeed = desk.active ? RUN : Math.min(settings.maxJumpSpeed, LAB_TOP_SPEED);
   const view = desk.active ? { fov: camera.fov, aspect: camera.aspect } : null;
   const labEvents = lab.update(dt, { rig: locomotion.rig, head: headWorld, turn: headWorldTurn, hands, maxSpeed, vrButtons: !desk.active, view });
   if (labEvents.teleport) placeAtSpawn(handsLocal, labEvents.teleport.spot, labEvents.teleport.facing);
@@ -637,6 +675,7 @@ function play(dt, time, states, handsLocal, alive) {
   if (tagEvents.teleport) placeAtSpawn(handsLocal, tagEvents.teleport.spot, tagEvents.teleport.facing);
   if (tagEvents.tint !== undefined) avatar.tint(tagEvents.tint);
   crates.update(dt, headWorld);
+  mauler.update(dt);
   destruction.update();
   breakSound -= dt;
   bowling.update(dt);
@@ -653,7 +692,8 @@ function play(dt, time, states, handsLocal, alive) {
     inputs.pulse(0, 0.6, 80);
     inputs.pulse(1, 0.6, 80);
   }
-  if (events.respawn) spawnInMatch(handsLocal, events.respawn);
+  if (events.respawn && sandbox.active) placeAtSpawn(handsLocal, events.respawn, Math.random() * Math.PI * 2);
+  else if (events.respawn) spawnInMatch(handsLocal, events.respawn);
   if (events.revived) rifleAhead();
   if (events.knock) {
     locomotion.velocity.add(events.knock);
@@ -828,7 +868,7 @@ function stepPC(dt, time) {
     stepChessDesk(dt, time);
     return;
   }
-  desk.setCursor(false);
+  desk.setCursor(sandbox.screenOpen);
   headTurn.copy(desk.look(headLocal, dt));
   if (!started) {
     placeAtSpawn([null, null]);
@@ -883,6 +923,8 @@ function deskChanged() {
     desk.leftDown = false;
     desk.keys.clear();
     sound.pause();
+  } else if (engaged && desk.active) {
+    sound.start();
   }
 }
 

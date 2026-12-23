@@ -22,6 +22,8 @@ const DRONE_PHASE = BOSS_HEALTH / 4;
 const RESULT_TIME = 6;
 const HEAVY = 1.5;
 const SHOT_SOUND_GAP = 0.03;
+const SANDBOX_TEAM = 'you';
+const MONSTER_REACH = 0.6;
 export const BOTS = [
   { name: 'RUST', color: 0xc0472e },
   { name: 'BOLT', color: 0x2f6fd0 },
@@ -524,7 +526,7 @@ export class Deathmatch {
   configure({ bots, difficulty }) {
     this.skill = DIFFICULTY[difficulty];
     this.botCount = bots;
-    if (this.bossMode || bots === this.bots.length) return;
+    if (this.bossMode || this.mode === 'sandbox' || bots === this.bots.length) return;
     for (const bot of this.allBots.slice(bots)) {
       bot.alive = false;
       bot.root.visible = false;
@@ -561,9 +563,78 @@ export class Deathmatch {
     this.sound.chime(true);
   }
 
+  startSandbox(spots) {
+    this.mode = 'sandbox';
+    this.active = true;
+    this.spawnsBefore = this.spawns;
+    this.spawns = spots;
+    this.player.team = SANDBOX_TEAM;
+    this.player.health = this.player.maxHealth;
+    this.player.alive = true;
+    for (const bot of this.allBots) {
+      bot.alive = false;
+      bot.root.visible = false;
+      bot.respawnTimer = 0;
+    }
+    this.bots = [];
+    this.actors = [this.player];
+    this.hud.visible = true;
+    this.strap.visible = true;
+    this.announce('SANDBOX');
+  }
+
+  addSandboxBot(spot, team, yaw) {
+    const bot = this.allBots.find((candidate) => !this.bots.includes(candidate)) ?? this.bots.find((candidate) => !candidate.alive && candidate.respawnTimer <= 0);
+    if (!bot) return null;
+    if (!this.bots.includes(bot)) {
+      this.bots.push(bot);
+      this.actors.push(bot);
+    }
+    for (const part of Object.values(bot.parts)) this.clean?.(part.group);
+    bot.spawn(spot);
+    bot.yaw = yaw;
+    bot.team = team;
+    bot.kills = 0;
+    bot.deaths = 0;
+    return bot;
+  }
+
+  clearSandboxBots() {
+    for (const bot of this.bots) {
+      if (bot.alive) bot.letGoOfRocket();
+      bot.alive = false;
+      bot.root.visible = false;
+      bot.respawnTimer = 0;
+      bot.team = null;
+    }
+    this.carried = [null, null];
+    for (const chunk of this.debris) this.scene.remove(chunk.mesh);
+    this.debris.length = 0;
+  }
+
+  maul(bot, monster) {
+    bot.alive = false;
+    bot.health = 0;
+    bot.deaths += 1;
+    bot.respawnTimer = RESPAWN_DELAY;
+    monster.kills += 1;
+    bot.letGoOfRocket();
+    if (bot.carriedBy >= 0) this.carried[bot.carriedBy] = null;
+    bot.carriedBy = -1;
+    this.announce(`${monster.name} > ${bot.name}`);
+  }
+
   stop() {
     this.active = false;
     this.carried = [null, null];
+    if (this.mode === 'sandbox') {
+      this.mode = 'deathmatch';
+      this.spawns = this.spawnsBefore;
+      this.player.team = null;
+      for (const bot of this.allBots) bot.team = null;
+      this.bots = this.allBots.slice(0, this.botCount);
+      this.actors = [this.player, ...this.bots];
+    }
     if (this.mode === 'boss') {
       this.boss.hide();
       this.clearDrones();
@@ -704,6 +775,12 @@ export class Deathmatch {
 
   damage(actor, amount, attacker, point, part = 'torso') {
     if (!actor.alive || this.result) return;
+    if (actor === this.player && this.godMode) return;
+    if (actor.isMonster) {
+      this.hitFx(actor, point);
+      this.onMonsterHurt?.(actor, amount, attacker);
+      return;
+    }
     if (actor !== this.player) this.hitFx(actor, point);
     if (actor.isDrone) {
       if (actor.hurt(attacker && attacker !== this.player ? amount * 0.5 : amount, part)) this.droneDown(actor, attacker);
@@ -799,6 +876,19 @@ export class Deathmatch {
       this.sound.punch(point, Math.min(1, speed / 5));
       this.effects?.spark(point, 4, 2);
       this.damage(bot, amount, this.player, null, part.name);
+      return Math.min(1, speed / 5);
+    }
+    for (const actor of this.actors) {
+      if (!actor.isMonster || !actor.alive) continue;
+      const base = actor.position;
+      if (Math.hypot(point.x - base.x, point.z - base.z) > MONSTER_REACH || point.y < base.y || point.y > base.y + actor.spec.height) continue;
+      const speed = velocity.length();
+      const last = this.punched[side].get(actor) ?? -1;
+      if (speed < 2 || this.time - last < 0.35) continue;
+      this.punched[side].set(actor, this.time);
+      this.sound.punch(point, Math.min(1, speed / 5));
+      this.effects?.spark(point, 4, 2);
+      this.damage(actor, Math.min(25, (speed - 1) * 10) * multiplier, this.player, point, 'torso');
       return Math.min(1, speed / 5);
     }
     return 0;
@@ -909,6 +999,14 @@ export class Deathmatch {
       if (t !== null) {
         found = { distance: t, parent: bot.parts[bot.struckPart].group };
         hit = { bot, part: bot.struckPart };
+      }
+    }
+    for (const actor of this.actors) {
+      if (!actor.isMonster || !actor.alive || !this.foes(source, actor)) continue;
+      const t = actor.rayHit(origin, direction, found ? found.distance : limit);
+      if (t !== null) {
+        found = { distance: t, parent: actor.body.root };
+        hit = { bot: actor, part: 'torso' };
       }
     }
     if (hit && damage > 0) this.damage(hit.bot, damage, source, origin.clone().addScaledVector(direction, found.distance), hit.part);
@@ -1063,7 +1161,7 @@ export class Deathmatch {
         bot.update(dt, this);
       } else {
         bot.respawnTimer -= dt;
-        if (bot.respawnTimer <= 0) this.revive(bot);
+        if (bot.respawnTimer <= 0 && this.mode !== 'sandbox') this.revive(bot);
       }
     }
 

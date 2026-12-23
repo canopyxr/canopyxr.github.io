@@ -83,7 +83,7 @@ function labelTexture(text, wide) {
 }
 
 export class Computer {
-  constructor(scene, world, position, { onLook, onToggleMatch, matchRunning, onDodgeball, onVolleyball, onBoss, onBossTwo, onChess, onMonster, onTag }) {
+  constructor(scene, world, position, { onLook, onToggleMatch, matchRunning, onDodgeball, onVolleyball, onBoss, onBossTwo, onChess, onMonster, onTag, onSandbox }) {
     this.onLook = onLook;
     this.onVolleyball = onVolleyball;
     this.onBoss = onBoss;
@@ -91,6 +91,7 @@ export class Computer {
     this.onChess = onChess;
     this.onMonster = onMonster;
     this.onTag = onTag;
+    this.onSandbox = onSandbox;
     this.onDodgeball = onDodgeball;
     this.onToggleMatch = onToggleMatch;
     this.matchRunning = matchRunning;
@@ -156,6 +157,7 @@ export class Computer {
     addButton('BOSS 2', 0.3, -0.15, 0.2, () => this.onBossTwo());
     addButton('MONSTER', -0.39, 0.19, 0.15, () => this.onMonster());
     addButton('TAG', 0.39, 0.19, 0.15, () => this.onTag());
+    addButton('SANDBOX', -0.39, 0.08, 0.15, () => this.onSandbox());
     [0, 1, 2].forEach((option) => {
       addButton(`OPTION ${option + 1}`, -0.3 + option * 0.3, -0.04, 0.26, () => this.pickOption(option));
     });

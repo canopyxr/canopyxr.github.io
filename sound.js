@@ -1,4 +1,6 @@
 const PANNERS = 24;
+const SCREAM_CLIP = 'lib/jumpscare.mp3';
+const SCREAM_LEVEL = 0.8;
 
 export class Sound {
   constructor(perches) {
@@ -36,6 +38,7 @@ export class Sound {
 
     this.startWind();
     this.nextBird = context.currentTime + 2;
+    this.loadClip(SCREAM_CLIP).then((clip) => { this.screamClip = clip; });
   }
 
   pause() {
@@ -425,6 +428,15 @@ export class Sound {
     if (!this.context) return;
     const context = this.context;
     const time = context.currentTime;
+    if (this.screamClip) {
+      const source = context.createBufferSource();
+      source.buffer = this.screamClip;
+      const level = context.createGain();
+      level.gain.value = SCREAM_LEVEL;
+      source.connect(level).connect(this.master);
+      source.start(time);
+      return;
+    }
     const shaper = context.createWaveShaper();
     const curve = new Float32Array(1024);
     for (let i = 0; i < curve.length; i++) {

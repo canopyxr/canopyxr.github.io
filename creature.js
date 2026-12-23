@@ -1,6 +1,6 @@
 import {
   Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, BoxGeometry, Skeleton, Quaternion, DoubleSide, MeshBasicMaterial, MeshPhongMaterial, CanvasTexture,
-  SRGBColorSpace, RepeatWrapping, Vector3,
+  SRGBColorSpace, RepeatWrapping, Vector3, TextureLoader, MeshStandardMaterial,
 } from 'three';
 import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import { makeHit } from './physics.js';
@@ -16,7 +16,6 @@ const CYCLE_SLOWEST = 0.4;
 const SWING_SHARE = 0.4;
 const SWING_LIFT = 0.75;
 const SWING_PEAK = 0.35;
-const SLUDGE_THICKNESS = 1.45;
 const CHAIN_LINKS = 14;
 const CHAIN_SPEED = 9;
 const SAW_SHAKE = 0.05;
@@ -30,9 +29,31 @@ const MODEL_DROP = 0.12;
 const HAND_LIFT = 0.06;
 const ELBOW_OUT = 0.6;
 const SCARE_FACE = new Vector3(0, -1.8, 0.3);
-const monsterModel = new GLTFLoader().loadAsync(MODEL_URL);
+const models = new Map();
 const FLIP_MARGIN = 0.05;
+const PALE_URL = 'lib/pale-ape.glb';
+const PALE_UPPER = 0.96;
+const PALE_FORE = 0.78;
+const PALE_SHOULDER = new Vector3(0.37, 1.54 - MODEL_DROP, 0);
+const PALE_HOME = new Vector3(0.75, 0, -0.55);
+const PALE_FACE = new Vector3(0, -1.77, 0.57);
+const SLUDGE_URL = 'lib/sludge-ape.glb';
+const SLUDGE_UPPER = 1.4;
+const SLUDGE_FORE = 1.43;
+const SLUDGE_SHOULDER = new Vector3(0.43, 1.27 - MODEL_DROP, 0.21);
+const SLUDGE_HOME = new Vector3(0.85, 0, -1.3);
+const SLUDGE_FACE = new Vector3(0, -1.8, 0.5);
+const SLUDGE_LIMBS = ['Cube_003', 'hands'];
 const HAND_SPREAD = 0.55;
+const FRED_STRETCH = 2.4;
+const FRED_FOREARM = 1.4;
+const FRED_HOME = new Vector3(0.5, 0, 0.57);
+const FRED_DRIFT = 0.34;
+const FRED_LEAD = 0.15;
+const FRED_LIFT = 0.12;
+const FRED_STEP_SLOWEST = 0.22;
+const FRED_STEP_FASTEST = 0.09;
+let fredLook = null;
 const TWITCH_SHORTEST = 0.25;
 const TWITCH_LONGEST = 1.3;
 
@@ -152,15 +173,6 @@ const PALETTES = {
     socket: 0x050101,
     specular: 0x3a2a20,
     shininess: 30,
-  },
-  sludge: {
-    meat: ['#101010', '#3c3c3e', '#030303'],
-    inner: ['#1e1e20', '#4e4e52', '#070707'],
-    dark: ['#080808', '#262628', '#000000'],
-    eye: 0xf3f0dc,
-    socket: 0x000000,
-    specular: 0x9aa0a8,
-    shininess: 160,
   },
   pale: {
     meat: ['#c9c5bd', '#f6f3ec', '#7b766e'],
@@ -466,8 +478,9 @@ export class Ape extends Creature {
   }
 }
 
-function loadMonsterModel() {
-  return monsterModel.then((gltf) => cloneSkinned(gltf.scene));
+function loadMonsterModel(url = MODEL_URL) {
+  if (!models.has(url)) models.set(url, new GLTFLoader().loadAsync(url));
+  return models.get(url).then((gltf) => cloneSkinned(gltf.scene));
 }
 
 function cloneSkinned(source) {
@@ -500,14 +513,40 @@ function aimBone(bone, child, target) {
   bone.updateMatrixWorld(true);
 }
 
-export function modelHead() {
+function fredMaterials() {
+  if (fredLook) return fredLook;
+  const loader = new TextureLoader();
+  const texture = (url) => {
+    const map = loader.load(url);
+    map.colorSpace = SRGBColorSpace;
+    map.wrapS = RepeatWrapping;
+    map.wrapT = RepeatWrapping;
+    return map;
+  };
+  fredLook = {
+    Meat: new MeshStandardMaterial({ name: 'Meat', map: texture('lib/fred-meat.png'), roughness: 0.75, metalness: 0, side: DoubleSide }),
+    Face: new MeshStandardMaterial({ name: 'Face', map: texture('lib/fred-face.png'), roughness: 0.75, metalness: 0, side: DoubleSide }),
+  };
+  return fredLook;
+}
+
+export function dressFred(model) {
+  const look = fredMaterials();
+  model.traverse((node) => {
+    if (!node.isMesh) return;
+    node.material = Array.isArray(node.material) ? node.material.map((material) => look[material.name] ?? material) : look[node.material.name] ?? node.material;
+  });
+}
+
+export function modelHead(dress, url = MODEL_URL, face = SCARE_FACE, hidden = (node) => node.isSkinnedMesh) {
   const head = new Group();
-  const ready = loadMonsterModel().then((model) => {
-    model.position.copy(SCARE_FACE);
+  const ready = loadMonsterModel(url).then((model) => {
+    dress?.(model);
+    model.position.copy(face);
     model.traverse((node) => {
       if (!node.isMesh) return;
       node.frustumCulled = false;
-      if (node.isSkinnedMesh) node.visible = false;
+      if (hidden(node)) node.visible = false;
     });
     head.add(model);
   });
@@ -515,14 +554,14 @@ export function modelHead() {
 }
 
 export class ModelApe extends Creature {
-  constructor(scene) {
+  constructor(scene, home = new Vector3(0.53, 0, -0.32), shoulder = new Vector3(MODEL_SHOULDER_X, MODEL_SHOULDER_Y - MODEL_DROP, 0)) {
     super(scene, {
       palette: 'red',
       sides: [-1, 1],
       upper: MODEL_UPPER,
       fore: MODEL_FORE,
-      shoulder: new Vector3(MODEL_SHOULDER_X, MODEL_SHOULDER_Y - MODEL_DROP, 0),
-      home: new Vector3(0.53, 0, -0.32),
+      shoulder,
+      home,
       upperWidth: [0.1, 0.1],
       foreWidth: [0.1, 0.1],
       elbowWidth: 0.1,
@@ -540,14 +579,39 @@ export class ModelApe extends Creature {
     return new Group();
   }
 
+  dress() {}
+
+  get stretch() {
+    return 1;
+  }
+
+  get forearmScale() {
+    return 1;
+  }
+
+  get modelUrl() {
+    return MODEL_URL;
+  }
+
+  get upperLength() {
+    return MODEL_UPPER;
+  }
+
+  get foreLength() {
+    return MODEL_FORE;
+  }
+
   buildBody() {
     const holder = new Group();
     holder.position.y = -MODEL_DROP;
+    holder.scale.y = this.stretch;
+    this.holder = holder;
     this.root.add(holder);
-    loadMonsterModel().then((model) => {
+    loadMonsterModel(this.modelUrl).then((model) => {
       model.traverse((node) => {
         if (node.isMesh) node.frustumCulled = false;
       });
+      this.dress(model);
       holder.add(model);
       const find = (name) => {
         let found = null;
@@ -559,6 +623,7 @@ export class ModelApe extends Creature {
       };
       const chain = (side) => ({ upper: find(`${side}_UpperArm_1`), lower: find(`${side}_LowerArm_1`), hand: find(`${side}_Hand_1`) });
       this.rig = { left: chain('Left'), right: chain('Right') };
+      for (const side of [this.rig.left, this.rig.right]) side.lower.scale.setScalar(this.forearmScale);
       this.pose(0);
     });
   }
@@ -570,17 +635,117 @@ export class ModelApe extends Creature {
     if (!this.rig) return;
     const right = new Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const behind = new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    for (const arm of this.arms) {
+    const targets = this.arms.map((arm) => this.holder.worldToLocal(arm.hand.clone().setY(arm.hand.y + HAND_LIFT * size)));
+    if (this.stretch !== 1) {
+      this.holder.scale.y = 1;
+      this.root.updateMatrixWorld(true);
+    }
+    this.arms.forEach((arm, index) => {
       const bones = arm.side < 0 ? this.rig.left : this.rig.right;
       for (const bone of [bones.upper, bones.lower, bones.hand]) bone.quaternion.copy(bone.userData.rest);
       bones.upper.updateMatrixWorld(true);
       const shoulder = bones.upper.getWorldPosition(new Vector3());
-      const target = arm.hand.clone().setY(arm.hand.y + HAND_LIFT * size);
+      const target = this.holder.localToWorld(targets[index]);
       const pole = behind.clone().addScaledVector(right, arm.side * ELBOW_OUT).normalize();
-      const elbow = solveElbow(shoulder, target, pole, MODEL_UPPER * size, MODEL_FORE * size);
+      const elbow = solveElbow(shoulder, target, pole, this.upperLength * size, this.foreLength * size * this.forearmScale);
       aimBone(bones.upper, bones.lower, elbow);
       aimBone(bones.lower, bones.hand, target);
+    });
+    if (this.stretch !== 1) {
+      this.holder.scale.y = this.stretch;
+      this.root.updateMatrixWorld(true);
     }
+  }
+}
+
+export class PaleApe extends ModelApe {
+  constructor(scene) {
+    super(scene, PALE_HOME.clone(), PALE_SHOULDER.clone());
+  }
+
+  get modelUrl() {
+    return PALE_URL;
+  }
+
+  get upperLength() {
+    return PALE_UPPER;
+  }
+
+  get foreLength() {
+    return PALE_FORE;
+  }
+}
+
+export class SludgeApe extends ModelApe {
+  constructor(scene) {
+    super(scene, SLUDGE_HOME.clone(), SLUDGE_SHOULDER.clone());
+  }
+
+  get modelUrl() {
+    return SLUDGE_URL;
+  }
+
+  get upperLength() {
+    return SLUDGE_UPPER;
+  }
+
+  get foreLength() {
+    return SLUDGE_FORE;
+  }
+}
+
+export function sludgeHead() {
+  return modelHead(null, SLUDGE_URL, SLUDGE_FACE, (node) => SLUDGE_LIMBS.includes(node.name));
+}
+
+export function paleHead() {
+  return modelHead(null, PALE_URL, PALE_FACE);
+}
+
+export class DiamondFred extends ModelApe {
+  constructor(scene) {
+    super(scene, FRED_HOME.clone());
+  }
+
+  get stretch() {
+    return FRED_STRETCH;
+  }
+
+  get forearmScale() {
+    return FRED_FOREARM;
+  }
+
+  dress(model) {
+    dressFred(model);
+  }
+
+  walkArms(dt, speed) {
+    this.root.updateMatrixWorld(true);
+    const forward = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const stepTime = Math.max(FRED_STEP_FASTEST, Math.min(FRED_STEP_SLOWEST, 0.9 / Math.max(speed, 0.1)));
+    const lead = Math.min(FRED_LEAD * this.size, speed * stepTime);
+    this.arms.forEach((arm) => {
+      const home = this.home(arm);
+      if (arm.swinging) {
+        arm.swing = Math.min(1, arm.swing + dt / stepTime);
+        const t = arm.swing;
+        const target = home.clone().addScaledVector(forward, lead);
+        arm.hand.lerpVectors(arm.liftoff, target, t * t * (3 - 2 * t));
+        arm.hand.y += Math.sin(t * Math.PI) * FRED_LIFT * this.size;
+        if (t < 1) return;
+        arm.swinging = false;
+        arm.plant.copy(arm.hand).setY(0);
+        this.landed = arm;
+        return;
+      }
+      arm.hand.copy(arm.plant);
+      const drift = Math.hypot(arm.plant.x - home.x, arm.plant.z - home.z);
+      if (drift < FRED_DRIFT * this.size && speed >= WALK_START) return;
+      if (drift < 0.05 * this.size) return;
+      arm.swinging = true;
+      arm.swing = 0;
+      arm.liftoff.copy(arm.hand);
+    });
   }
 }
 
@@ -667,43 +832,6 @@ export class Nurse extends Ape {
     piece(torso, new BoxGeometry(0.1, 0.03, 0.01), clothes.cross, 0, 0.88, -0.74).rotation.x = -0.4;
     piece(torso, new BoxGeometry(0.03, 0.1, 0.01), clothes.cross, 0, 0.88, -0.74).rotation.x = -0.4;
     dressNurseHead(this.head, clothes);
-  }
-}
-
-function addDrips(parent, material, spots) {
-  for (const [x, y, z, length] of spots) {
-    blob(parent, material, length * 0.22, x, y, z, 1, 1.4, 1);
-    const drip = piece(parent, new ConeGeometry(length * 0.12, length, 8), material, x, y - length * 0.5, z);
-    drip.rotation.x = Math.PI;
-  }
-}
-
-export function dripHead(head, material) {
-  addDrips(head, material, [[-0.12, -0.24, -0.2, 0.16], [0.09, -0.26, -0.26, 0.22], [0.18, -0.12, -0.05, 0.14]]);
-}
-
-export function sludgeHead() {
-  const skin = monsterSkin('sludge');
-  const built = buildMonsterHead(skin);
-  dripHead(built.head, skin.meat);
-  return built;
-}
-
-export class Sludge extends Ape {
-  constructor(scene) {
-    super(scene, 'sludge', SLUDGE_THICKNESS);
-  }
-
-  buildBody(skin) {
-    super.buildBody(skin);
-    this.torso.scale.set(1.22, 1.05, 1.16);
-    blob(this.torso, skin.meat, 0.45, 0, 0.35, -0.12, 1.05, 0.9, 1.0);
-    addDrips(this.torso, skin.meat, [
-      [-0.25, -0.25, 0.05, 0.3], [0.2, -0.28, -0.1, 0.36], [0.02, -0.3, 0.2, 0.26],
-      [-0.32, 0.45, -0.55, 0.32], [0.3, 0.4, -0.58, 0.4], [0.05, 0.3, -0.7, 0.28],
-      [-0.45, 0.75, -0.5, 0.22], [0.45, 0.8, -0.45, 0.26],
-    ]);
-    dripHead(this.head, skin.meat);
   }
 }
 

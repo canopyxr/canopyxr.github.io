@@ -11,6 +11,7 @@ const KEYS = [
   { label: 'LEAVE', code: 'KeyX', area: 'modes' },
   { label: 'SERVE', code: 'KeyC', area: 'modes' },
   { label: 'ROCKET', code: 'KeyF', area: 'modes' },
+  { label: 'MENU', code: 'Tab', area: 'modes' },
 ];
 
 export function prefersTouch() {

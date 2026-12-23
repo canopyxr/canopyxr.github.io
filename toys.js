@@ -36,7 +36,7 @@ function toVec(v) {
   return new CANNON.Vec3(v.x, v.y, v.z);
 }
 
-function ball(radius, color, seams) {
+export function ball(radius, color, seams) {
   const group = new Group();
   group.add(new Mesh(new IcosahedronGeometry(radius, 2), lambert(color)));
   if (seams) {
@@ -49,13 +49,13 @@ function ball(radius, color, seams) {
   return group;
 }
 
-function brick(width, height, depth, color) {
+export function brick(width, height, depth, color) {
   const group = new Group();
   group.add(new Mesh(new BoxGeometry(width, height, depth), lambert(color)));
   return group;
 }
 
-function pin() {
+export function pin() {
   const group = new Group();
   const white = lambert(0xf4f2ec);
   const base = new Mesh(new CylinderGeometry(0.03, 0.035, 0.1, 12), white);

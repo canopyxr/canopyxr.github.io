@@ -55,7 +55,7 @@ export class DeskControls {
       }
       if (!this.keys.has(event.code)) this.taps.add(event.code);
       this.keys.add(event.code);
-      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+      if (event.code === 'Space' || event.code === 'Tab' || event.code.startsWith('Arrow')) event.preventDefault();
     });
     document.addEventListener('keyup', (event) => this.keys.delete(event.code));
     document.addEventListener('mousemove', (event) => {
