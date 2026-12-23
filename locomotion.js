@@ -5,6 +5,8 @@ const UP = new Vector3(0, 1, 0);
 
 const RIDE_TOP_SPEED = 12;
 
+const FAST_FROM = 3;
+
 export const settings = {
   gravity: 9.8,
   handRadius: 0.05,
@@ -16,6 +18,8 @@ export const settings = {
   slideFactor: 0.03,
   velocityLimit: 0.3,
   jumpMultiplier: 1.1,
+  liftShare: 1,
+  fastLift: 1,
   maxJumpSpeed: 6.5,
   historySize: 3,
   iceSlide: 0.85,
@@ -277,11 +281,16 @@ export class Locomotion {
     if (colliding[0] || colliding[1]) {
       const speed = this.average.length();
       if (speed > settings.velocityLimit) {
-        if (speed * settings.jumpMultiplier > settings.maxJumpSpeed) {
-          this.velocity.copy(this.average).multiplyScalar(settings.maxJumpSpeed / speed);
-        } else {
-          this.velocity.copy(this.average).multiplyScalar(settings.jumpMultiplier);
+        this.velocity.copy(this.average).multiplyScalar(settings.jumpMultiplier);
+        const ground = Math.hypot(this.velocity.x, this.velocity.z);
+        const fast = Math.min(1, Math.max(0, (ground - FAST_FROM) / (settings.maxJumpSpeed - FAST_FROM)));
+        const share = settings.liftShare * (1 + (settings.fastLift - 1) * fast);
+        if (this.velocity.y > 0 && share < 1) {
+          const push = this.velocity.length();
+          this.velocity.y *= share;
+          this.velocity.setLength(push);
         }
+        if (this.velocity.length() > settings.maxJumpSpeed) this.velocity.setLength(settings.maxJumpSpeed);
       }
     }
 

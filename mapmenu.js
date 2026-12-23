@@ -45,6 +45,8 @@ export class MapMenu {
       this.pages[page] = { heading, choices };
     };
     addPage('mode', 'Choose a mode', [['hunt', 'HUNT'], ['puzzles', 'PUZZLES']]);
+    addPage('team', 'Play puzzles', [['solo', 'SOLO'], ['team', 'WITH TEAMMATES']]);
+    addPage('tag', 'Choose a game', [['tag', 'TAG'], ['infection', 'INFECTION']]);
     addPage('map', 'Choose your map', Object.entries(MAPS).map(([key, map]) => [key, map.name]));
     addPage('lights', 'Lights?', [[false, 'NORMAL'], [true, 'LIGHTS OUT']]);
     this.showPage('mode');
@@ -60,10 +62,10 @@ export class MapMenu {
     this.pressLock = true;
   }
 
-  open() {
+  open(page = 'mode') {
     this.active = true;
     this.room.visible = true;
-    this.showPage('mode');
+    this.showPage(page);
     this.events.teleport = { spot: new Vector3(ROOM.x, 0, ROOM.z + 1.2), facing: 0 };
   }
 
@@ -84,8 +86,18 @@ export class MapMenu {
       touching = true;
       if (this.pressLock) continue;
       this.sound.click();
+      if (this.page === 'tag') {
+        out.chosen = { tag: choice.value };
+        return out;
+      }
       if (this.page === 'mode') {
         this.mode = choice.value;
+        this.team = false;
+        this.showPage(this.mode === 'puzzles' ? 'team' : 'map');
+        return out;
+      }
+      if (this.page === 'team') {
+        this.team = choice.value === 'team';
         this.showPage('map');
         return out;
       }
@@ -94,7 +106,7 @@ export class MapMenu {
         this.showPage('lights');
         return out;
       }
-      out.chosen = { map: this.map, dark: choice.value, puzzles: this.mode === 'puzzles' };
+      out.chosen = { map: this.map, dark: choice.value, puzzles: this.mode === 'puzzles', team: this.team };
       return out;
     }
     if (!touching) this.pressLock = false;

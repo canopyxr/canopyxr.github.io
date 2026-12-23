@@ -4,6 +4,14 @@ import {
 } from 'three';
 import { BoxCollider } from './physics.js';
 import { labelTexture } from './craft.js';
+import {
+  mallMaterials, buildCourt, clothesRail, mirrorWall, roundRacks, mannequins, foldTable, shoeWall, shoeBench, tvWall, phoneWall,
+  gadgetTable, bookWall, bookTable, ballRack, treadmills, cafeTable, foodCounter, sofaSet, bedSet, checkout,
+} from './mall.js';
+import {
+  staffMaterials, toiletStalls, sinkCounter, urinals, wetFloor, rollerDoor, forklift, wrappedPallets, cleaningCarts, utilitySink,
+  freezerRack, meatRail, breakerPanels, generator, cctvWall, workbench, toolTable, dumpster, binRow, compactor, benchIsland, staffLockers,
+} from './staff.js';
 
 const WALL_GAP = 0.04;
 const DOOR_OPENING = 3.0;
@@ -11,6 +19,7 @@ const DOOR_HEIGHT = 2.6;
 const BLINK_TIME = 0.18;
 const LAMP_GLOW = 0xf4f6ef;
 const LAMP_OFF = 0x1c1d1b;
+const UNDERSIDE_GLOW = 0x77756f;
 
 let seed = 7;
 function random() {
@@ -1202,6 +1211,26 @@ const THEMES = {
   waiting: { name: 'WAITING ROOM', floor: () => checkerTexture('#d8d2c0', '#8a9a8c'), walls: [chairRow, vendingWall, noticeBench], islands: [chairIsland, chairIsland, chairIsland], corner: plant, posters: ['TAKE A NUMBER', 'NOW SERVING 0'], clutter: 'paper' },
   pharmacy: { name: 'PHARMACY', floor: () => floorTexture('#c4c9c6', '#9da3a0', 2, 80), walls: [shelving, medCabinets], islands: [nurseCounter, palletStack, nurseCounter], corner: barrels, posters: ['PRESCRIPTIONS ONLY', 'CONTROLLED DRUGS'], clutter: 'paper' },
   radiology: { name: 'RADIOLOGY', floor: () => floorTexture('#9da7a9', '#7c8789', 2, 60), walls: [consoleWall, medCabinets, monitorDesk], islands: [scanner, bedIsland, scanner], corner: coolingUnit, posters: ['RADIATION AREA', 'REMOVE ALL METAL'], clutter: 'cable' },
+  noodles: { name: 'NOODLE BAR', floor: () => checkerTexture('#efe7d6', '#b8463a'), walls: [(it, m) => foodCounter(it, m, 0), kitchenWall], islands: [cafeTable, cafeTable, cafeTable], corner: plant, posters: ['ORDER HERE', 'HOT FOOD'], clutter: 'paper' },
+  burgers: { name: 'BURGER SHACK', floor: () => checkerTexture('#f2ede0', '#2b2b2b'), walls: [(it, m) => foodCounter(it, m, 1), kitchenWall], islands: [cafeTable, cafeTable, cafeTable], corner: plant, posters: ['ORDER HERE', 'NOW HIRING'], clutter: 'paper' },
+  pizza: { name: 'SLICE HOUSE', floor: () => checkerTexture('#f2ede0', '#3f7a4c'), walls: [(it, m) => foodCounter(it, m, 2), kitchenWall], islands: [cafeTable, cafeTable, cafeTable], corner: plant, posters: ['ORDER HERE', 'FRESH DOUGH DAILY'], clutter: 'paper' },
+  clothing: { name: 'CLOTHING', floor: () => floorTexture('#b99a74', '#a58761', 0, 600), walls: [clothesRail, mirrorWall, clothesRail], islands: [checkout, roundRacks, mannequins], corner: plant, posters: ['NEW SEASON', 'FITTING ROOMS'], clutter: 'paper' },
+  shoes: { name: 'SHOES', floor: () => floorTexture('#8f8a83', '#7c766e', 0, 500), walls: [shoeWall], islands: [checkout, shoeBench, foldTable], corner: plant, posters: ['BUY ONE GET ONE', 'ASK FOR YOUR SIZE'], clutter: 'paper' },
+  electronics: { name: 'ELECTRONICS', floor: () => floorTexture('#e6e8ea', '#c3c7cb', 2, 40), walls: [tvWall, phoneWall], islands: [checkout, gadgetTable, gadgetTable], corner: plant, posters: ['PLEASE DO NOT TOUCH', 'REPAIRS AT DESK'], clutter: 'cable' },
+  toys: { name: 'TOYS', floor: () => checkerTexture('#e8665a', '#f2cf3a'), walls: [lowShelf, cubbies], islands: [checkout, toyBlocks, ballPit], corner: toyChest, posters: ['TRY ME', 'HAVE FUN'], clutter: 'paper' },
+  books: { name: 'BOOKS', floor: () => floorTexture('#7a5c40', '#6a4e35', 0, 600), walls: [bookWall], islands: [checkout, bookTable, beanbags], corner: plant, posters: ['STAFF PICKS', 'QUIET PLEASE'], clutter: 'paper' },
+  sports: { name: 'SPORTS', floor: () => floorTexture('#5a7d9a', '#4b6c87', 1, 200), walls: [ballRack, shoeWall], islands: [checkout, treadmills, roundRacks], corner: plant, posters: ['TRAIN HARDER', 'TRY BEFORE YOU BUY'], clutter: 'paper' },
+  furniture: { name: 'FURNITURE', floor: () => floorTexture('#c8b89c', '#b4a385', 0, 600), walls: [bedSet], islands: [checkout, sofaSet, sofaSet], corner: plant, posters: ['SHOWROOM', 'DELIVERY AVAILABLE'], clutter: 'paper' },
+  market: { name: 'MARKET', floor: () => floorTexture('#d8d6d0', '#b8b5ae', 2, 60), walls: [shelving, fridgePair], islands: [checkout, palletStack, foldTable], corner: barrels, posters: ['FRESH TODAY', 'BAGS 10 CENTS'], clutter: 'tape' },
+  restroom: { name: 'TOILETS', floor: () => checkerTexture('#e6e9e7', '#aab6b9'), walls: [toiletStalls, sinkCounter, toiletStalls, urinals], islands: [wetFloor, cleaningCarts, wetFloor], corner: barrels, posters: ['STAFF MUST WASH HANDS', 'OUT OF ORDER'], clutter: 'paper' },
+  lockerroom: { name: 'STAFF LOCKERS', floor: () => floorTexture('#7d8a8f', '#68757a', 2, 200), walls: [staffLockers, staffLockers, sinkCounter], islands: [benchIsland, benchIsland, benchIsland], corner: plant, posters: ['NO VALUABLES LEFT OVERNIGHT', 'SHIFT ROTA'], clutter: 'paper' },
+  loading: { name: 'LOADING DOCK', floor: () => floorTexture('#8c8a84', '#6f6d68', 1, 900), walls: [rollerDoor, shelving], islands: [forklift, wrappedPallets, palletStack], corner: barrels, posters: ['KEEP DOCK CLEAR', 'FORKLIFTS ONLY'], clutter: 'tape' },
+  janitor: { name: 'JANITOR', floor: () => floorTexture('#8e938f', '#767b77', 1, 500), walls: [utilitySink, shelving], islands: [cleaningCarts, wetFloor, cleaningCarts], corner: barrels, posters: ['DO NOT MIX CHEMICALS', 'GLOVES ON'], clutter: 'tape' },
+  freezer: { name: 'COLD STORAGE', floor: () => floorTexture('#c9d4d9', '#a9b7be', 1, 300), walls: [freezerRack], islands: [meatRail, meatRail, meatRail], corner: barrels, posters: ['KEEP DOOR SHUT', 'MINUS 18 C'], clutter: 'blood' },
+  electrical: { name: 'ELECTRICAL', floor: () => floorTexture('#5d6366', '#4b5154', 1, 300), walls: [breakerPanels], islands: [generator, serverIsland, generator], corner: coolingUnit, posters: ['HIGH VOLTAGE', 'AUTHORISED STAFF ONLY'], clutter: 'cable' },
+  security: { name: 'SECURITY', floor: () => floorTexture('#4f5a62', '#46505a', 0, 900), walls: [cctvWall, filingWall, staffLockers], islands: [cubicles, meetingTable, cubicles], corner: plant, posters: ['CAMERA 7 OFFLINE', 'LOG ALL INCIDENTS'], clutter: 'paper' },
+  waste: { name: 'WASTE ROOM', floor: () => floorTexture('#6f6b62', '#5a564e', 1, 900), walls: [binRow, compactor], islands: [dumpster, dumpster, dumpster], corner: barrels, posters: ['RECYCLE CARDBOARD', 'KEEP LIDS CLOSED'], clutter: 'trail' },
+  workshop: { name: 'MAINTENANCE', floor: () => floorTexture('#76746d', '#5f5d57', 1, 700), walls: [workbench], islands: [toolTable, toolTable, toolTable], corner: gasCylinders, posters: ['WEAR EAR PROTECTION', 'RETURN ALL TOOLS'], clutter: 'cable' },
   breakroom: { name: 'BREAK ROOM', floor: () => checkerTexture('#e7e1d2', '#a9483c'), walls: [vendingWall, kitchenWall, noticeBench], islands: [breakTable, breakTable, breakTable], corner: plant, posters: ['LABEL YOUR FOOD', 'NO SLEEPING HERE'], clutter: 'paper' },
 };
 
@@ -1238,11 +1267,13 @@ function mergeParts(root) {
 }
 
 export class LabDecor {
-  constructor(lab, { cell, rooms, lobby, corridorRows, corridorColumns, wallHeight, hazard, map }) {
+  constructor(lab, { cell, rooms, lobby, corridorRows, corridorColumns, corridorRuns, wallHeight, roomHeight, court, hazard, map }) {
     this.map = map;
     this.lab = lab;
     this.cell = cell;
     this.wallHeight = wallHeight;
+    this.roomHeight = roomHeight;
+    this.court = court;
     this.hazard = hazard;
     this.materials = makeMaterials();
     this.parts = new Group();
@@ -1250,9 +1281,16 @@ export class LabDecor {
     this.world = lab.world;
     this.blinkTimer = 0;
     this.labels = new Map();
-    rooms.forEach((room, index) => this.furnish(room, THEMES[map.rooms[index % map.rooms.length]]));
+    if (map.layout === 'backdoors') this.materials.staff = staffMaterials();
+    if (court) {
+      this.materials.mall = mallMaterials();
+      this.bulkhead = new MeshLambertMaterial({ color: map.wall });
+      this.roomCeiling = new MeshLambertMaterial({ color: 0xe9e6de });
+    }
+    rooms.forEach((room, index) => this.furnish(room, THEMES[map.rooms[index % map.rooms.length]], room.name));
     this.furnish(lobby, { name: 'SAFE ROOM', walls: [lockers, lobbyBench], corner: plant, lobby: true });
-    this.corridors(corridorRows, corridorColumns);
+    this.corridors(corridorRows, corridorColumns, corridorRuns);
+    if (court) buildCourt(this, court);
     lab.group.add(mergeParts(this.parts));
     lab.group.add(this.flat);
   }
@@ -1275,7 +1313,7 @@ export class LabDecor {
     return mesh;
   }
 
-  furnish({ top, bottom, left, right }, theme) {
+  furnish({ top, bottom, left, right }, theme, label = theme.name) {
     const lab = this.lab;
     const m = this.materials;
     const half = this.cell / 2;
@@ -1323,16 +1361,25 @@ export class LabDecor {
         const spot = lab.center(row, column);
         theme.islands[index](this.item(spot.x, spot.z, yaw), m, this.hazard);
       });
-      this.ceiling(middle, (right - left - 1) * this.cell);
+      if (!this.court) this.ceiling(middle, (right - left - 1) * this.cell);
       this.clutter({ top, bottom, left, right }, theme.clutter);
       const pillar = lab.center(Math.floor((top + bottom) / 2), Math.floor((left + right) / 2));
-      if (lab.kind(Math.floor((top + bottom) / 2), Math.floor((left + right) / 2)) === '#') this.pillar(pillar, theme.name);
+      if (lab.kind(Math.floor((top + bottom) / 2), Math.floor((left + right) / 2)) === '#') this.pillar(pillar, label);
+    }
+    if (this.roomHeight < this.wallHeight) {
+      const width = (right - left - 1) * this.cell;
+      const depth = (bottom - top - 1) * this.cell;
+      const lid = new Mesh(new PlaneGeometry(width, depth), this.roomCeiling);
+      lid.rotation.x = Math.PI / 2;
+      lid.position.copy(middle).setY(this.roomHeight);
+      this.flat.add(lid);
+      this.world.add(new BoxCollider(middle.clone().setY(this.roomHeight + 0.15), new Vector3(width, 0.3, depth), undefined, 'metal'));
     }
     for (const [row, column, dx, dz] of [[top + 1, left + 1, -1, -1], [bottom - 1, right - 1, 1, 1]]) {
       const spot = lab.center(row, column).add(new Vector3(dx * 1.1, 0, dz * 1.1));
       theme.corner(this.item(spot.x, spot.z, 0), m);
     }
-    this.doors({ top, bottom, left, right }, theme.name);
+    this.doors({ top, bottom, left, right }, label);
   }
 
   doors({ top, bottom, left, right }, name) {
@@ -1352,6 +1399,13 @@ export class LabDecor {
       const kind = lab.kind(row, column);
       if (kind === '#') continue;
       const center = lab.center(row, column);
+      if (this.court && kind !== 'D') {
+        const it = this.item(center.x, center.z, 0);
+        const tall = this.wallHeight - this.roomHeight;
+        it.box(this.bulkhead, 0, this.roomHeight + tall / 2, 0, this.cell, tall, this.cell);
+        it.solid(0, this.roomHeight + tall / 2, 0, this.cell, tall, this.cell);
+        continue;
+      }
       const post = (half * 2 - DOOR_OPENING) / 2;
       const it = this.item(center.x, center.z, Math.atan2(outward.x, outward.z));
       for (const side of [-1, 1]) {
@@ -1373,30 +1427,34 @@ export class LabDecor {
     }
   }
 
-  corridors(rows, columns) {
+  corridors(rows, columns, runs) {
     const lab = this.lab;
     const m = this.materials;
     const half = this.cell / 2;
-    const first = lab.center(rows[0], columns[0]);
-    const last = lab.center(rows[rows.length - 1], columns[columns.length - 1]);
     const lines = new MeshLambertMaterial({ color: 0xd9b22c });
-    for (const row of this.map.pipes === false ? [] : rows) {
-      const center = lab.center(row, columns[0]);
-      const length = last.x - first.x;
-      const it = this.item(first.x + length / 2, center.z, 0);
+    const rowRuns = runs ? runs.filter((run) => run.row !== undefined) : rows.map((row) => ({ row, from: columns[0], to: columns[columns.length - 1], ends: 0 }));
+    const columnRuns = runs ? runs.filter((run) => run.column !== undefined) : columns.map((column) => ({ column, from: rows[0], to: rows[rows.length - 1], ends: 0 }));
+    for (const { row, from, to, ends } of this.map.pipes === false ? [] : rowRuns) {
+      const start = lab.center(row, from);
+      const end = lab.center(row, to);
+      const length = end.x - start.x + ends * this.cell;
+      const it = this.item((start.x + end.x) / 2, start.z, 0);
+      const center = start;
       it.tube(m.steel, 0, 3.6, half - 0.35, 0.09, length).rotation.z = Math.PI / 2;
       it.tube(m.red, 0, 3.78, half - 0.6, 0.05, length).rotation.z = Math.PI / 2;
       for (let x = -length / 2; x <= length / 2; x += this.cell) it.box(m.darkSteel, x, 3.82, half - 0.45, 0.04, 0.36, 0.5);
-      for (const side of [-1, 1]) this.flatStrip(lines, first.x + length / 2, center.z + side * 1.55, length, 0.06, 0);
+      for (const side of [-1, 1]) this.flatStrip(lines, (start.x + end.x) / 2, center.z + side * 1.55, length, 0.06, 0);
     }
-    for (const column of this.map.pipes === false ? [] : columns) {
-      const center = lab.center(rows[0], column);
-      const length = last.z - first.z;
-      const it = this.item(center.x, first.z + length / 2, 0);
+    for (const { column, from, to, ends } of this.map.pipes === false ? [] : columnRuns) {
+      const start = lab.center(from, column);
+      const end = lab.center(to, column);
+      const length = end.z - start.z + ends * this.cell;
+      const it = this.item(start.x, (start.z + end.z) / 2, 0);
+      const center = start;
       it.tube(m.steel, half - 0.35, 3.6, 0, 0.09, length).rotation.x = Math.PI / 2;
       it.tube(m.red, half - 0.6, 3.78, 0, 0.05, length).rotation.x = Math.PI / 2;
       for (let z = -length / 2; z <= length / 2; z += this.cell) it.box(m.darkSteel, half - 0.45, 3.82, z, 0.5, 0.36, 0.04);
-      for (const side of [-1, 1]) this.flatStrip(lines, center.x + side * 1.55, first.z + length / 2, 0.06, length, 0);
+      for (const side of [-1, 1]) this.flatStrip(lines, center.x + side * 1.55, (start.z + end.z) / 2, 0.06, length, 0);
     }
     let junction = 0;
     for (const row of rows) {
@@ -1407,7 +1465,7 @@ export class LabDecor {
         if (junction % 2) continue;
         for (const yaw of [0, Math.PI]) this.sign(text, spot.x, 3.2, spot.z + (yaw ? -0.02 : 0.02), yaw, 1.8, '#3a3f2a');
         const it = this.item(spot.x, spot.z, 0);
-        for (const x of [-0.8, 0.8]) it.box(m.darkSteel, x, 3.65, 0, 0.02, 0.7, 0.02);
+        for (const x of [-0.8, 0.8]) it.box(m.darkSteel, x, (3.3 + this.wallHeight) / 2, 0, 0.02, this.wallHeight - 3.3, 0.02);
       }
     }
     let count = 0;
@@ -1503,6 +1561,8 @@ export class LabDecor {
 
   setLights(on) {
     this.materials.lamp.color.setHex(on ? LAMP_GLOW : LAMP_OFF);
+    if (!this.court) return;
+    for (const material of [this.roomCeiling, this.bulkhead, this.materials.mall.plaster]) material.emissive.setHex(on ? UNDERSIDE_GLOW : 0);
   }
 
   update(dt) {

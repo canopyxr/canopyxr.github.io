@@ -1,5 +1,5 @@
 import { Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, MeshBasicMaterial, MeshPhongMaterial, Vector3 } from 'three';
-import { blob, meat } from './creature.js';
+import { blob, meat, MONSTER_SIZE } from './creature.js';
 import { makeHit } from './physics.js';
 import { piece, span } from './craft.js';
 
@@ -202,10 +202,11 @@ export class Crawler {
     this.mouth += (mouth - this.mouth) * 0.3;
     snapMandibles(this.mandibles, this.mouth * (0.6 + 0.4 * Math.abs(Math.sin(this.travel * 6))));
     this.segments.forEach(({ group, legs }, index) => {
-      const [point, back] = index === 0 ? [this.position.clone(), null] : this.along(index * SPACING);
+      const [point, back] = index === 0 ? [this.position.clone(), null] : this.along(index * SPACING * MONSTER_SIZE);
       const yaw = index === 0 || back.lengthSq() < 1e-8 ? this.yaw : Math.atan2(back.x, back.z);
       const sway = Math.sin(this.travel * 2.2 - index * 0.7) * 0.03;
-      group.position.set(point.x, BODY_HEIGHT + sway * 0.5, point.z);
+      group.position.set(point.x, (BODY_HEIGHT + sway * 0.5) * MONSTER_SIZE, point.z);
+      group.scale.setScalar(MONSTER_SIZE);
       group.rotation.set(index === 0 ? -0.1 : 0, yaw, Math.sin(this.travel * 3 - index) * 0.06);
       group.updateMatrixWorld(true);
       for (const leg of legs) {

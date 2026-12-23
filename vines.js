@@ -66,11 +66,20 @@ class Vine {
 
 export class Vines {
   constructor(scene, specs) {
+    this.scene = scene;
     this.vines = specs.map(({ anchor, length }) => new Vine(scene, anchor, length));
     this.grips = [null, null];
     this.wasGrip = [false, false];
     this.anchors = [null, null];
     for (const vine of this.vines) vine.step(0);
+  }
+
+  add(specs) {
+    for (const { anchor, length } of specs) {
+      const vine = new Vine(this.scene, anchor, length);
+      vine.step(0);
+      this.vines.push(vine);
+    }
   }
 
   update(dt, hands, free, carry) {

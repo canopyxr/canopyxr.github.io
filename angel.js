@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { piece, span } from './craft.js';
 import { makeHit } from './physics.js';
-import { sweepWalk } from './creature.js';
+import { sweepWalk, MONSTER_SIZE } from './creature.js';
 
 const SHOULDER = new Vector3(0.2, 1.5, -0.01);
 
@@ -153,6 +153,7 @@ export class Angel {
     this.skin = skin;
     this.root = new Group();
     this.root.visible = false;
+    this.root.scale.setScalar(MONSTER_SIZE);
     scene.add(this.root);
     this.position = this.root.position;
     this.velocity = new Vector3();

@@ -235,6 +235,11 @@ export class Avatar {
     hideFromSelf(this.head);
   }
 
+  tint(color) {
+    if (color !== null) steel.color.set(color);
+    else if (this.look) steel.color.setRGB(this.look.r / 9, this.look.g / 9, this.look.b / 9, SRGBColorSpace);
+  }
+
   paintGlow(time) {
     const { eyes, tip } = this.look;
     const choice = EYE_COLORS[eyes].color;

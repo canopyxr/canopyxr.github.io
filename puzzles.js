@@ -27,6 +27,14 @@ const WIN_SHOW = 5;
 const CAB_HALF = 1.15;
 const DOOR_GAP = 0.75;
 const CELL_SLACK = 0.9;
+const SOLO_TASKS = ['valves', 'pipes', 'fuses'];
+const TEAM_TASKS = ['valves', 'valves', 'pipes', 'pipes', 'fuses', 'fuses'];
+const GATE_WIDTH = 3.0;
+const GATE_HEIGHT = 2.6;
+const GATE_SPEED = 0.8;
+const GATE_BARS = 9;
+const WORK_SPOT = 1.1;
+const BOT_VALVE_TURN = 2.4;
 const FADE_NEAR = 3;
 const FADE_BAND = 2;
 const LABEL_SCALE = 0.12;
@@ -80,6 +88,27 @@ function dialTexture(target) {
     context.moveTo(64 + Math.cos(angle) * 54, 64 + Math.sin(angle) * 54);
     context.lineTo(64 + Math.cos(angle) * 60, 64 + Math.sin(angle) * 60);
     context.stroke();
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
+function hazardTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 32;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#e8b81e';
+  context.fillRect(0, 0, 256, 32);
+  context.fillStyle = '#161616';
+  for (let x = -32; x < 256; x += 32) {
+    context.beginPath();
+    context.moveTo(x, 32);
+    context.lineTo(x + 16, 32);
+    context.lineTo(x + 32, 0);
+    context.lineTo(x + 16, 0);
+    context.fill();
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -203,6 +232,7 @@ export class Puzzles {
       needle: new MeshBasicMaterial({ color: 0xc0201a }),
     };
     this.buildElevator();
+    this.buildGates();
     this.elevatorLabel = new Waypoint(this.labels, 'ELEVATOR', '#5cf07c');
     this.overlayText = new Mesh(new PlaneGeometry(0.5, 0.16), new MeshBasicMaterial({ map: labelTexture(' ', 60, 640, 200), transparent: true, depthTest: false }));
     this.overlayText.position.set(0, 0.02, -0.55);
@@ -218,8 +248,7 @@ export class Puzzles {
 
   buildElevator() {
     const lab = this.lab;
-    const [top, bottom] = lab.map.blockRows[lab.map.lobbyBlock[0]];
-    const [left, right] = lab.map.blockColumns[lab.map.lobbyBlock[1]];
+    const { top, bottom, left, right } = lab.lobbyRect;
     const middle = lab.center((top + bottom) / 2, (left + right) / 2);
     const toDoor = lab.center(top, Math.floor((left + right) / 2)).sub(middle).setY(0).normalize();
     const yaw = Math.atan2(toDoor.x, toDoor.z);
@@ -268,6 +297,45 @@ export class Puzzles {
     this.spawn = this.toWorld(new Vector3(0, 0, -0.3));
   }
 
+  buildGates() {
+    const lab = this.lab;
+    const { top, bottom, left, right } = lab.lobbyRect;
+    const walls = [];
+    for (let column = left + 1; column < right; column++) walls.push([top, column, 0], [bottom, column, 0]);
+    for (let row = top + 1; row < bottom; row++) walls.push([row, left, Math.PI / 2], [row, right, Math.PI / 2]);
+    const m = this.materials;
+    const hazard = new MeshLambertMaterial({ map: hazardTexture() });
+    this.gates = walls.filter(([row, column]) => lab.kind(row, column) !== '#').map(([row, column, yaw]) => {
+      const group = new Group();
+      group.position.copy(lab.center(row, column));
+      group.rotation.y = yaw;
+      group.visible = false;
+      lab.group.add(group);
+      const slab = new Group();
+      group.add(slab);
+      for (let i = 0; i < GATE_BARS; i++) {
+        const x = -GATE_WIDTH / 2 + 0.1 + (i * (GATE_WIDTH - 0.2)) / (GATE_BARS - 1);
+        part(slab, new BoxGeometry(0.07, GATE_HEIGHT - 0.1, 0.07), m.steel, x, GATE_HEIGHT / 2, 0);
+      }
+      for (const y of [0.5, 1.4, 2.3]) part(slab, new BoxGeometry(GATE_WIDTH, 0.1, 0.1), m.dark, 0, y, 0);
+      part(slab, new BoxGeometry(GATE_WIDTH, 0.3, 0.12), hazard, 0, 0.15, 0);
+      const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+      const collider = new BoxCollider(group.position.clone().setY(GATE_HEIGHT / 2), new Vector3(GATE_WIDTH, GATE_HEIGHT, 0.2), turn, 'metal');
+      return { group, slab, collider, locked: false };
+    });
+  }
+
+  lockGates(locked) {
+    for (const gate of this.gates) {
+      gate.group.visible = this.team;
+      const shut = locked && this.team;
+      if (shut && !gate.locked) this.world.add(gate.collider);
+      if (!shut && gate.locked) this.world.remove(gate.collider);
+      gate.locked = shut;
+      if (shut) gate.slab.position.y = 0;
+    }
+  }
+
   toWorld(local) {
     return local.clone().applyQuaternion(this.cabTurn).add(this.cab.position);
   }
@@ -277,7 +345,8 @@ export class Puzzles {
     return Math.abs(local.x) < CAB_HALF - 0.15 && local.z > -CAB_HALF && local.z < CAB_HALF - 0.2;
   }
 
-  start() {
+  start(team) {
+    this.team = team;
     this.active = true;
     this.cab.visible = true;
     this.root.visible = true;
@@ -292,11 +361,33 @@ export class Puzzles {
     this.buildTasks();
     this.clock = 0;
     this.runTime = 0;
-    this.stage = 'waiting';
+    this.stage = this.team ? 'playing' : 'waiting';
     this.stageTime = 0;
     this.overlayText.visible = false;
-    this.setDoors(false, true);
+    this.setDoors(this.team, true);
+    this.lockGates(true);
+    this.pickSpawn();
     this.showProgress();
+  }
+
+  pickSpawn() {
+    if (!this.team) {
+      this.spawn = this.toWorld(new Vector3(0, 0, -0.3));
+      this.spawnFacing = this.facing;
+      return;
+    }
+    const room = shuffled(this.lab.rooms.filter((entry) => this.interiorCells(entry).length))[0];
+    const cell = shuffled(this.interiorCells(room))[0];
+    this.startRoom = room;
+    this.spawn = this.lab.center(cell.row, cell.column);
+    const middle = this.lab.center((room.top + room.bottom) / 2, (room.left + room.right) / 2);
+    this.spawnFacing = Math.atan2(-(middle.x - this.spawn.x), -(middle.z - this.spawn.z));
+  }
+
+  teamSpot(index) {
+    const cells = this.interiorCells(this.startRoom);
+    const cell = cells[index % cells.length];
+    return this.lab.center(cell.row, cell.column).add(new Vector3(0.8 * (index % 2 ? 1 : -1), 0, 0.8));
   }
 
   stop() {
@@ -309,6 +400,8 @@ export class Puzzles {
     for (const collider of this.cabColliders) this.world.remove(collider);
     if (this.doorsClosed) this.world.remove(this.doorCollider);
     this.doorsClosed = false;
+    this.lockGates(false);
+    for (const gate of this.gates) gate.group.visible = false;
     this.clearTasks();
   }
 
@@ -347,15 +440,33 @@ export class Puzzles {
     return cells;
   }
 
-  buildTasks() {
+  taskSpots(count) {
     const rooms = shuffled(this.lab.rooms.filter((room) => this.interiorCells(room).length));
-    const builders = shuffled([() => this.buildValves(), () => this.buildPipes(), () => this.buildFuseBox()]);
-    builders.forEach((builder, index) => {
-      const room = rooms[index];
-      const cell = shuffled(this.interiorCells(room))[0];
-      const task = builder();
+    const spots = [];
+    const taken = new Set();
+    for (let pass = 0; spots.length < count && pass < 4; pass++) {
+      for (const room of rooms) {
+        if (spots.length === count) break;
+        const cell = shuffled(this.interiorCells(room)).find(({ row, column }) => ![...taken].some((key) => {
+          const [r, c] = key.split(',').map(Number);
+          return Math.abs(r - row) + Math.abs(c - column) < 2;
+        }));
+        if (!cell) continue;
+        taken.add(`${cell.row},${cell.column}`);
+        spots.push({ room, cell });
+      }
+    }
+    return spots;
+  }
+
+  buildTasks() {
+    const builders = { valves: () => this.buildValves(), pipes: () => this.buildPipes(), fuses: () => this.buildFuseBox() };
+    const kinds = shuffled(this.team ? TEAM_TASKS : SOLO_TASKS);
+    this.taskSpots(kinds.length).forEach(({ room, cell }, index) => {
+      const task = builders[kinds[index]]();
       task.cell = cell;
       task.room = room;
+      task.worker = null;
       const spot = this.lab.center(cell.row, cell.column);
       const middle = this.lab.center((room.top + room.bottom) / 2, (room.left + room.right) / 2);
       const toward = middle.sub(spot);
@@ -371,14 +482,20 @@ export class Puzzles {
       task.label = new Waypoint(this.labels, task.name, '#22e8ff');
       this.tasks.push(task);
     });
-    const fuseTask = this.tasks.find((task) => task.kind === 'fuses');
+    const boxes = this.boxes();
+    const boxRooms = new Set(boxes.map((box) => box.room));
+    const free = shuffled(this.lab.rooms.flatMap((room) => this.interiorCells(room).map((cell) => ({ room, cell }))));
+    const preferred = [...free.filter(({ room }) => !boxRooms.has(room)), ...free.filter(({ room }) => boxRooms.has(room))];
+    const wanted = boxes.length * FUSE_COUNT;
+    const used = new Set();
     const spots = [];
-    for (const room of shuffled(this.lab.rooms)) {
-      if (room === fuseTask.room) continue;
-      const free = this.interiorCells(room);
-      if (!free.length) continue;
-      spots.push(shuffled(free)[0]);
-      if (spots.length === FUSE_COUNT) break;
+    for (const { room, cell } of preferred) {
+      if (spots.length === wanted || used.has(room)) continue;
+      used.add(room);
+      spots.push(cell);
+    }
+    for (const { cell } of preferred) {
+      if (spots.length < wanted && !spots.includes(cell)) spots.push(cell);
     }
     this.loose = spots.map(({ row, column }) => {
       const fuse = this.buildFuse();
@@ -388,6 +505,10 @@ export class Puzzles {
       fuse.label = new Waypoint(this.labels, 'FUSE', '#ffd23a');
       return fuse;
     });
+  }
+
+  boxes() {
+    return this.tasks.filter((task) => task.kind === 'fuses');
   }
 
   buildValves() {
@@ -590,12 +711,13 @@ export class Puzzles {
     fuse.group.rotation.set(0, Math.random() * Math.PI, Math.PI / 2);
   }
 
-  task(kind) {
-    return this.tasks.find((task) => task.kind === kind);
-  }
-
   finish(task) {
     task.done = true;
+    task.worker = null;
+    if (this.tasks.every((entry) => entry.done) && this.team) {
+      this.lockGates(false);
+      this.sound.buzzer();
+    }
     this.sound.ding(task.group.position.clone().setY(1.5), true);
     this.showProgress();
   }
@@ -709,9 +831,9 @@ export class Puzzles {
 
   dropFuse(fuse, point) {
     fuse.holder = null;
-    const box = this.task('fuses');
-    const slot = box.slots.find((entry) => !entry.fuse && this.slotPoint(box, entry).distanceTo(point) < SLOT_REACH);
-    if (slot) {
+    for (const box of this.boxes()) {
+      const slot = box.slots.find((entry) => !entry.fuse && this.slotPoint(box, entry).distanceTo(point) < SLOT_REACH);
+      if (!slot) continue;
       this.insertFuse(fuse, slot, box);
       return;
     }
@@ -868,6 +990,9 @@ export class Puzzles {
       this.overlayText.visible = false;
       out.finished = true;
     }
+    for (const gate of this.gates) {
+      if (!gate.locked && gate.group.visible && gate.slab.position.y < GATE_HEIGHT) gate.slab.position.y = Math.min(GATE_HEIGHT, gate.slab.position.y + GATE_SPEED * dt);
+    }
     for (const task of this.tasks) {
       if (task.kind === 'fuses') task.pivot.rotation.x += (task.lever - task.pivot.rotation.x) * Math.min(1, dt * 14);
       if (task.kind !== 'pipes') continue;
@@ -880,9 +1005,9 @@ export class Puzzles {
   showLabels(head) {
     const going = this.stage === 'waiting' || this.stage === 'playing' || this.stage === 'boarding';
     for (const task of this.tasks) task.label.show(task.group.position.clone().setY(TASK_LABEL_HEIGHT), head, going && !task.done);
-    const boxDone = this.task('fuses')?.done;
+    const boxesDone = this.boxes().every((box) => box.done);
     for (const fuse of this.loose) {
-      const wanted = going && !boxDone && !fuse.inserted && fuse.holder === null;
+      const wanted = going && !boxesDone && !fuse.inserted && fuse.holder === null;
       fuse.label.show(fuse.group.position.clone().setY(fuse.group.position.y + FUSE_LABEL_HEIGHT), head, wanted);
     }
     const ready = this.tasks.length > 0 && this.finished === this.tasks.length;
@@ -899,8 +1024,8 @@ export class Puzzles {
         carried.group.quaternion.copy(hands[1].turn);
       }
     }
-    const valves = this.task('valves');
-    if (valves && !valves.done) {
+    for (const valves of this.tasks) {
+      if (valves.kind !== 'valves' || valves.done) continue;
       this.setValves(valves);
       valves.settle = valves.valves.every((valve) => valve.in) ? valves.settle + dt : 0;
       if (valves.settle > VALVE_HOLD) this.finish(valves);
@@ -909,5 +1034,125 @@ export class Puzzles {
       this.stage = 'boarding';
       this.stageTime = 0;
     }
+  }
+
+  workSpot(task) {
+    return task.group.localToWorld(new Vector3(0, 0, WORK_SPOT)).setY(0);
+  }
+
+  jobFor(worker, from) {
+    if (this.stage !== 'playing') return null;
+    const jobs = [];
+    for (const task of this.tasks) {
+      if (task.done || (task.worker && task.worker !== worker)) continue;
+      if (task.kind === 'fuses') {
+        if (task.slots.every((slot) => slot.fuse)) jobs.push({ kind: 'lever', task, spot: this.workSpot(task) });
+        continue;
+      }
+      jobs.push({ kind: 'work', task, spot: this.workSpot(task) });
+    }
+    const missing = this.boxes().reduce((sum, box) => sum + box.slots.filter((slot) => !slot.fuse).length, 0);
+    const carried = this.loose.filter((fuse) => fuse.holder === 'bot').length;
+    if (missing > carried) {
+      for (const fuse of this.loose) {
+        if (fuse.inserted || fuse.holder !== null || (fuse.claim && fuse.claim !== worker)) continue;
+        jobs.push({ kind: 'fetch', fuse, spot: fuse.group.position.clone().setY(0) });
+      }
+    }
+    if (!jobs.length) return null;
+    jobs.sort((a, b) => a.spot.distanceTo(from) - b.spot.distanceTo(from));
+    const job = jobs[0];
+    if (job.task) job.task.worker = worker;
+    if (job.fuse) job.fuse.claim = worker;
+    return job;
+  }
+
+  dropJob(worker, job, at) {
+    if (!job) return;
+    if (job.task && job.task.worker === worker) job.task.worker = null;
+    if (job.fuse && job.fuse.claim === worker) job.fuse.claim = null;
+    if (job.fuse && job.fuse.holder === 'bot') {
+      job.fuse.holder = null;
+      this.restFuse(job.fuse, at);
+    }
+  }
+
+  stillWanted(worker, job) {
+    if (job.task) return !job.task.done && job.task.worker === worker;
+    return !job.fuse.inserted && (job.fuse.holder === null || job.fuse.holder === 'bot') && this.boxes().some((box) => !box.done);
+  }
+
+  pickUp(fuse) {
+    fuse.holder = 'bot';
+    this.sound.click();
+  }
+
+  deliverJob(worker, fuse, from) {
+    const boxes = this.boxes().filter((box) => !box.done && box.slots.some((slot) => !slot.fuse));
+    if (!boxes.length) return null;
+    boxes.sort((a, b) => this.workSpot(a).distanceTo(from) - this.workSpot(b).distanceTo(from));
+    return { kind: 'deliver', fuse, task: null, box: boxes[0], spot: this.workSpot(boxes[0]) };
+  }
+
+  deliver(fuse, box) {
+    const slot = box.slots.find((entry) => !entry.fuse);
+    fuse.claim = null;
+    if (!slot) return false;
+    this.insertFuse(fuse, slot, box);
+    return true;
+  }
+
+  botWork(job, dt) {
+    const task = job.task;
+    if (task.kind === 'fuses') {
+      this.pullLever(task, LEVER_DOWN);
+      if (!task.done) task.worker = null;
+      return;
+    }
+    if (task.kind === 'valves') {
+      const valve = task.valves.find((entry) => !entry.in && entry.holder === null);
+      if (!valve) return;
+      const base = 3 * Math.acos(1 - 2 * valve.target);
+      const cycle = Math.PI * 6;
+      const turns = Math.round((valve.angle - base) / cycle);
+      const goal = [base + turns * cycle, -base + Math.round((valve.angle + base) / cycle) * cycle]
+        .sort((a, b) => Math.abs(a - valve.angle) - Math.abs(b - valve.angle))[0];
+      const step = Math.sign(goal - valve.angle) * Math.min(Math.abs(goal - valve.angle), BOT_VALVE_TURN * dt);
+      valve.angle += step;
+      this.turnSound(valve, task);
+      return;
+    }
+    job.clock = (job.clock ?? 0) + dt;
+    if (job.clock < 0.8) return;
+    job.clock = 0;
+    task.answer ??= this.solvePipes(task);
+    const wrong = [...task.answer].find(([tile, turn]) => tile.turn !== turn);
+    if (wrong) this.spinTile(task, wrong[0]);
+  }
+
+  solvePipes(task) {
+    const step = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+    const at = (row, column) => task.tiles.find((tile) => tile.row === row && tile.column === column);
+    const opens = (tile, turn) => (tile.type === 'straight' ? [0, 2] : [0, 1]).map((direction) => (direction + turn) % 4);
+    const plan = new Map();
+    const seen = new Set();
+    const solve = (row, column, from) => {
+      const tile = at(row, column);
+      if (!tile || seen.has(tile)) return false;
+      for (let turn = 0; turn < 4; turn++) {
+        const open = opens(tile, turn);
+        if (!open.includes(from)) continue;
+        const out = open.find((direction) => direction !== from);
+        plan.set(tile, turn);
+        seen.add(tile);
+        if (row === task.outlet && column === PIPE_CELLS - 1 && out === 1) return true;
+        if (solve(row + step[out][0], column + step[out][1], (out + 2) % 4)) return true;
+        seen.delete(tile);
+        plan.delete(tile);
+      }
+      return false;
+    };
+    solve(task.inlet, 0, 3);
+    return plan;
   }
 }

@@ -20,6 +20,7 @@ import { Destruction } from './destruction.js';
 import { ChessRoom } from './chessroom.js';
 import { Lab } from './monster.js';
 import { MapMenu } from './mapmenu.js';
+import { TagGame } from './tag.js';
 import { MAPS } from './maps.js';
 import { Dodgeball } from './dodge.js';
 import { Volleyball } from './volleyball.js';
@@ -31,6 +32,8 @@ const SNAP_TURN = Math.PI / 4;
 const UNDERWATER = 0x1f5f73;
 const LAB_HAZE = 0x1b1d1c;
 const LAB_TOP_SPEED = 10;
+const MONSTER_LIFT = 0.5;
+const MONSTER_FAST_LIFT = 0.3;
 const GROUND_BOUNCE = 0x4b5a32;
 const LAB_BOUNCE = 0x9a9d98;
 const SKY_POWER = 1.6;
@@ -109,6 +112,7 @@ const computer = new Computer(scene, world, new Vector3(-2.6, 0, 0.9), {
   onBossTwo: () => enterBoss('flyer'),
   onChess: () => enterChess(),
   onMonster: () => openMapMenu(),
+  onTag: () => openMapMenu('tag'),
   matchRunning: () => match.active,
 });
 const toys = new ToyBox({ scene, world, sound, props: level.props });
@@ -141,6 +145,7 @@ const chess = new ChessRoom({ scene, world, sound, toys });
 const labs = Object.fromEntries(Object.entries(MAPS).map(([key, map]) => [key, new Lab({ scene, world, sound, map })]));
 let lab = labs.lab;
 const mapMenu = new MapMenu({ scene, world, sound });
+const tag = new TagGame(scene, world, sound, vines);
 crates.onSmash = (center) => {
   armory.clearMarks(center, 0.9);
   toys.effects.clearNear(center, 0.9);
@@ -255,6 +260,7 @@ function toggleMatch() {
 }
 
 function enterDodge() {
+  tag.leave();
   chess.leave();
   lab.leave();
   mapMenu.leave();
@@ -266,6 +272,7 @@ function enterDodge() {
 }
 
 function enterVolleyball() {
+  tag.leave();
   chess.leave();
   lab.leave();
   mapMenu.leave();
@@ -277,6 +284,7 @@ function enterVolleyball() {
 }
 
 function enterChess() {
+  tag.leave();
   lab.leave();
   mapMenu.leave();
   if (match.bossMode) leaveBoss();
@@ -288,7 +296,8 @@ function enterChess() {
   chess.openLobby();
 }
 
-function openMapMenu() {
+function openMapMenu(page = 'mode') {
+  tag.leave();
   chess.leave();
   desk.setCursor(false);
   if (match.bossMode) leaveBoss();
@@ -298,10 +307,25 @@ function openMapMenu() {
   lab.leave();
   armory.releaseAll();
   toys.releaseAll();
-  mapMenu.open();
+  mapMenu.open(page);
 }
 
-function enterLab(key = 'lab', dark = false, puzzles = false) {
+function enterTag(rule) {
+  mapMenu.leave();
+  lab.leave();
+  chess.leave();
+  desk.setCursor(false);
+  if (match.bossMode) leaveBoss();
+  if (match.active) toggleMatch();
+  dodge.stop();
+  volleyball.leave();
+  armory.releaseAll();
+  toys.releaseAll();
+  tag.enter(rule);
+}
+
+function enterLab(key = 'lab', dark = false, puzzles = false, team = false) {
+  tag.leave();
   mapMenu.leave();
   lab.leave();
   lab = labs[key];
@@ -313,10 +337,12 @@ function enterLab(key = 'lab', dark = false, puzzles = false) {
   volleyball.leave();
   armory.releaseAll();
   toys.releaseAll();
-  lab.enter(dark, puzzles);
+  lab.enter(dark, puzzles, team);
 }
 
 function leaveDodge() {
+  tag.leave();
+  avatar.tint(null);
   dodge.stop();
   volleyball.leave();
   chess.leave();
@@ -332,6 +358,7 @@ function clearSpot(spot, radius, height) {
 }
 
 function enterBoss(variant) {
+  tag.leave();
   chess.leave();
   lab.leave();
   mapMenu.leave();
@@ -465,7 +492,7 @@ function handleToys(dt, hands) {
   const gunPoses = armory.update(dt, armoryHands);
   for (const { side, intensity, ms } of armory.haptics) inputs.pulse(side, intensity, ms);
   toys.pouchOpen = !armory.heldKind() && !armory.held[0] && !armory.held[1];
-  toys.gearOpen = !dodge.active && !volleyball.active && !chess.active && !lab.active && !mapMenu.active;
+  toys.gearOpen = !dodge.active && !volleyball.active && !chess.active && !lab.active && !mapMenu.active && !tag.active;
   avatar.vest.visible = !chess.active;
   const toyPoses = toys.update(dt, hands, [!armory.held[0] && !match.carried[0], !armory.held[1] && !match.carried[1]], headWorld);
   for (const { side, intensity, ms } of toys.haptics) inputs.pulse(side, intensity, ms);
@@ -496,7 +523,7 @@ function handleToys(dt, hands) {
 }
 
 function setUnderwater(below) {
-  const air = below ? 'water' : lab.active ? (lab.dark ? 'dark' : 'lab') : 'open';
+  const air = below ? 'water' : lab.active ? (lab.dark ? 'dark' : `lab ${lab.map.name}`) : 'open';
   if (air === underwater) return;
   underwater = air;
   if (air === 'water') {
@@ -509,11 +536,10 @@ function setUnderwater(below) {
     scene.fog.color.set(PITCH_BLACK);
     scene.fog.near = 2;
     scene.fog.far = 24;
-  } else if (air === 'lab') {
-    scene.background.set(LAB_HAZE);
-    scene.fog.color.set(LAB_HAZE);
-    scene.fog.near = 6;
-    scene.fog.far = 38;
+  } else if (air.startsWith('lab')) {
+    scene.background.set(lab.map.hazeColor ?? LAB_HAZE);
+    scene.fog.color.set(lab.map.hazeColor ?? LAB_HAZE);
+    [scene.fog.near, scene.fog.far] = lab.map.haze ?? [6, 38];
   } else {
     scene.background.copy(sky);
     scene.fog.color.copy(sky);
@@ -543,7 +569,11 @@ function stepVR(dt, frame, time) {
   if (alive) {
     snapTurn(states[1], handsLocal);
     locomotion.anchors = vines.anchors;
+    settings.liftShare = lab.active ? MONSTER_LIFT : 1;
+    settings.fastLift = lab.active ? MONSTER_FAST_LIFT : 1;
     locomotion.update(dt, headLocal, handsLocal);
+    settings.liftShare = 1;
+    settings.fastLift = 1;
     if (locomotion.rig.y < -20) placeAtSpawn(handsLocal);
   }
 
@@ -565,7 +595,7 @@ function play(dt, time, states, handsLocal, alive) {
   const anchors = vines.update(dt, hands, free, locomotion.velocity);
 
   const menu = Boolean(states[0]?.menu);
-  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !lab.active && !match.bossMode) toggleMatch();
+  if (menu && !menuHeld && !dodge.active && !volleyball.active && !chess.active && !lab.active && !tag.active && !match.bossMode) toggleMatch();
   menuHeld = menu;
   const ride = match.bossMode && Boolean(desk.active ? states[0]?.special : states[0]?.menu);
   if (ride && !rideHeld && alive && hands[0]) toys.giveRide(0, hands[0], desk.active);
@@ -574,7 +604,7 @@ function play(dt, time, states, handsLocal, alive) {
   if (quit && !quitHeld) leaveBoss();
   quitHeld = quit;
   const back = Boolean(states[1]?.back);
-  if (back && !backHeld && (dodge.active || volleyball.active || chess.active || lab.active || mapMenu.active)) leaveDodge();
+  if (back && !backHeld && (dodge.active || volleyball.active || chess.active || lab.active || mapMenu.active || tag.active)) leaveDodge();
   backHeld = back;
   const court = dodge.update(dt, headWorld);
   if (court.teleport) {
@@ -596,12 +626,16 @@ function play(dt, time, states, handsLocal, alive) {
   if (table.finished) leaveDodge();
   const picked = mapMenu.update(hands.map((hand) => hand && hand.position));
   if (picked.teleport) placeAtSpawn(handsLocal, picked.teleport.spot, picked.teleport.facing);
-  if (picked.chosen) enterLab(picked.chosen.map, picked.chosen.dark, picked.chosen.puzzles);
+  if (picked.chosen?.tag) enterTag(picked.chosen.tag);
+  else if (picked.chosen) enterLab(picked.chosen.map, picked.chosen.dark, picked.chosen.puzzles, picked.chosen.team);
   const maxSpeed = desk.active ? RUN : Math.min(settings.maxJumpSpeed, LAB_TOP_SPEED);
   const view = desk.active ? { fov: camera.fov, aspect: camera.aspect } : null;
   const labEvents = lab.update(dt, { rig: locomotion.rig, head: headWorld, turn: headWorldTurn, hands, maxSpeed, vrButtons: !desk.active, view });
   if (labEvents.teleport) placeAtSpawn(handsLocal, labEvents.teleport.spot, labEvents.teleport.facing);
   if (labEvents.finished) leaveDodge();
+  const tagEvents = tag.update(dt, { head: headWorld, turn: headWorldTurn, hands });
+  if (tagEvents.teleport) placeAtSpawn(handsLocal, tagEvents.teleport.spot, tagEvents.teleport.facing);
+  if (tagEvents.tint !== undefined) avatar.tint(tagEvents.tint);
   crates.update(dt, headWorld);
   destruction.update();
   breakSound -= dt;

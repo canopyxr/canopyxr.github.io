@@ -101,7 +101,7 @@ export class MawCreature extends Creature {
   pose(mouth) {
     super.pose(mouth);
     const time = performance.now() / 1000;
-    const size = this.growth;
+    const size = this.size;
     const down = new Vector3(0, -1, 0);
     for (const arm of this.grabbers) {
       const reach = this.mouth;

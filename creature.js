@@ -1,7 +1,8 @@
 import {
-  Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, BoxGeometry, DoubleSide, MeshBasicMaterial, MeshPhongMaterial, CanvasTexture,
+  Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, BoxGeometry, Skeleton, Quaternion, DoubleSide, MeshBasicMaterial, MeshPhongMaterial, CanvasTexture,
   SRGBColorSpace, RepeatWrapping, Vector3,
 } from 'three';
+import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import { makeHit } from './physics.js';
 import { piece, span } from './craft.js';
 
@@ -19,6 +20,19 @@ const SLUDGE_THICKNESS = 1.45;
 const CHAIN_LINKS = 14;
 const CHAIN_SPEED = 9;
 const SAW_SHAKE = 0.05;
+export const MONSTER_SIZE = 0.82;
+const MODEL_URL = 'lib/monster1.glb';
+const MODEL_UPPER = 0.8;
+const MODEL_FORE = 0.82;
+const MODEL_SHOULDER_X = 0.24;
+const MODEL_SHOULDER_Y = 1.59;
+const MODEL_DROP = 0.12;
+const HAND_LIFT = 0.06;
+const ELBOW_OUT = 0.6;
+const SCARE_FACE = new Vector3(0, -1.8, 0.3);
+const monsterModel = new GLTFLoader().loadAsync(MODEL_URL);
+const FLIP_MARGIN = 0.05;
+const HAND_SPREAD = 0.55;
 const TWITCH_SHORTEST = 0.25;
 const TWITCH_LONGEST = 1.3;
 
@@ -245,6 +259,7 @@ export class Creature {
     this.hit = makeHit();
     this.second = makeHit();
     this.growth = 1;
+    this.handSide = 1;
     this.buildBody(skin);
     this.arms = (shape.sides ?? [-1, 1]).map((side) => ({
       side,
@@ -295,6 +310,8 @@ export class Creature {
     this.velocity.set(0, 0, 0);
     this.yaw = yaw;
     this.root.rotation.y = yaw;
+    this.handSide = Math.cos(yaw) < 0 ? -1 : 1;
+    this.root.scale.setScalar(this.size);
     this.root.updateMatrixWorld(true);
     for (const arm of this.arms) {
       arm.plant.copy(this.home(arm));
@@ -308,7 +325,19 @@ export class Creature {
   }
 
   home(arm) {
-    return this.root.localToWorld(arm.rest.clone());
+    const north = Math.cos(this.yaw);
+    if (north < -FLIP_MARGIN) this.handSide = -1;
+    if (north > FLIP_MARGIN) this.handSide = 1;
+    const right = new Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const forward = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    return this.position.clone()
+      .addScaledVector(right, arm.rest.x * HAND_SPREAD * this.size * this.handSide)
+      .addScaledVector(forward, -arm.rest.z * this.size)
+      .setY(arm.rest.y * this.size);
+  }
+
+  get size() {
+    return this.growth * MONSTER_SIZE;
   }
 
   walk(dt, world, direction, speed) {
@@ -366,9 +395,10 @@ export class Creature {
   }
 
   pose(mouth) {
+    const size = this.size;
+    this.root.scale.setScalar(size);
     this.root.updateMatrixWorld(true);
     this.openMouth(mouth);
-    const size = this.growth;
     const behind = this.root.localToWorld(new Vector3(0, 0, 1)).sub(this.root.localToWorld(new Vector3())).normalize();
     for (const arm of this.arms) {
       const shoulder = this.root.localToWorld(arm.shoulder.clone());
@@ -433,6 +463,124 @@ export class Ape extends Creature {
 
   openMouth(mouth) {
     this.jaw.rotation.x += (-mouth * 0.55 - this.jaw.rotation.x) * 0.25;
+  }
+}
+
+function loadMonsterModel() {
+  return monsterModel.then((gltf) => cloneSkinned(gltf.scene));
+}
+
+function cloneSkinned(source) {
+  const copy = source.clone(true);
+  const bones = new Map();
+  copy.traverse((node) => {
+    if (node.isBone) bones.set(node.name, node);
+  });
+  const sourceMeshes = [];
+  source.traverse((node) => {
+    if (node.isSkinnedMesh) sourceMeshes.push(node);
+  });
+  let index = 0;
+  copy.traverse((node) => {
+    if (!node.isSkinnedMesh) return;
+    const original = sourceMeshes[index++];
+    node.bind(new Skeleton(original.skeleton.bones.map((bone) => bones.get(bone.name)), original.skeleton.boneInverses), original.bindMatrix);
+  });
+  return copy;
+}
+
+function aimBone(bone, child, target) {
+  const start = bone.getWorldPosition(new Vector3());
+  const now = child.getWorldPosition(new Vector3()).sub(start).normalize();
+  const want = target.clone().sub(start).normalize();
+  const turn = new Quaternion().setFromUnitVectors(now, want);
+  const world = bone.getWorldQuaternion(new Quaternion()).premultiply(turn);
+  const parent = bone.parent.getWorldQuaternion(new Quaternion());
+  bone.quaternion.copy(parent.invert().multiply(world));
+  bone.updateMatrixWorld(true);
+}
+
+export function modelHead() {
+  const head = new Group();
+  const ready = loadMonsterModel().then((model) => {
+    model.position.copy(SCARE_FACE);
+    model.traverse((node) => {
+      if (!node.isMesh) return;
+      node.frustumCulled = false;
+      if (node.isSkinnedMesh) node.visible = false;
+    });
+    head.add(model);
+  });
+  return { head, ready };
+}
+
+export class ModelApe extends Creature {
+  constructor(scene) {
+    super(scene, {
+      palette: 'red',
+      sides: [-1, 1],
+      upper: MODEL_UPPER,
+      fore: MODEL_FORE,
+      shoulder: new Vector3(MODEL_SHOULDER_X, MODEL_SHOULDER_Y - MODEL_DROP, 0),
+      home: new Vector3(0.53, 0, -0.32),
+      upperWidth: [0.1, 0.1],
+      foreWidth: [0.1, 0.1],
+      elbowWidth: 0.1,
+    });
+    for (const arm of this.arms) {
+      for (const part of [arm.upper, arm.fore, arm.elbow]) part.visible = false;
+    }
+  }
+
+  get parts() {
+    return [this.root];
+  }
+
+  buildHand() {
+    return new Group();
+  }
+
+  buildBody() {
+    const holder = new Group();
+    holder.position.y = -MODEL_DROP;
+    this.root.add(holder);
+    loadMonsterModel().then((model) => {
+      model.traverse((node) => {
+        if (node.isMesh) node.frustumCulled = false;
+      });
+      holder.add(model);
+      const find = (name) => {
+        let found = null;
+        model.traverse((node) => {
+          if (node.isBone && node.name === name) found ??= node;
+        });
+        found.userData.rest = found.quaternion.clone();
+        return found;
+      };
+      const chain = (side) => ({ upper: find(`${side}_UpperArm_1`), lower: find(`${side}_LowerArm_1`), hand: find(`${side}_Hand_1`) });
+      this.rig = { left: chain('Left'), right: chain('Right') };
+      this.pose(0);
+    });
+  }
+
+  pose() {
+    const size = this.size;
+    this.root.scale.setScalar(size);
+    this.root.updateMatrixWorld(true);
+    if (!this.rig) return;
+    const right = new Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const behind = new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    for (const arm of this.arms) {
+      const bones = arm.side < 0 ? this.rig.left : this.rig.right;
+      for (const bone of [bones.upper, bones.lower, bones.hand]) bone.quaternion.copy(bone.userData.rest);
+      bones.upper.updateMatrixWorld(true);
+      const shoulder = bones.upper.getWorldPosition(new Vector3());
+      const target = arm.hand.clone().setY(arm.hand.y + HAND_LIFT * size);
+      const pole = behind.clone().addScaledVector(right, arm.side * ELBOW_OUT).normalize();
+      const elbow = solveElbow(shoulder, target, pole, MODEL_UPPER * size, MODEL_FORE * size);
+      aimBone(bones.upper, bones.lower, elbow);
+      aimBone(bones.lower, bones.hand, target);
+    }
   }
 }
 

@@ -25,7 +25,7 @@ export function labelTexture(text, size, width, height, background = '#0d0d0d') 
   context.font = `bold ${size}px ${FONT}`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(text, width / 2, height / 2);
+  context.fillText(text, width / 2, height / 2, width - 24);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   return texture;
